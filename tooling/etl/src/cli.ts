@@ -4,14 +4,43 @@ import { report } from "./report.js";
 import { load } from "./load.js";
 import { pins } from "./pins.js";
 import { seedLists } from "./seed-lists.js";
+import { resolve } from "node:path";
+import { parseArgs } from "./v2/args.js";
 
 const cmd = process.argv[2];
 switch (cmd) {
   case "extract":
     await extractAll(process.argv.includes("--force"));
     break;
-  case "pins":
-    await pins();
+  case "pins": {
+    const out = process.argv.find((a) => a.startsWith("--out="))?.split("=")[1];
+    await pins(out ? resolve(out) : undefined);
+    break;
+  }
+  // ---- V2 (contract docs/v2/architecture.md §6); all take --slug/--course/--all/--dry-run
+  case "course":
+    await (await import("./v2/course.js")).selectCourses(parseArgs(process.argv.slice(3)));
+    break;
+  case "holes-v2":
+    await (await import("./v2/holes-v2.js")).holesV2(parseArgs(process.argv.slice(3)));
+    break;
+  case "scene":
+    await (await import("./v2/scene.js")).scene(parseArgs(process.argv.slice(3)));
+    break;
+  case "dna":
+    await (await import("./v2/dna.js")).dna(parseArgs(process.argv.slice(3)));
+    break;
+  case "greenness":
+    await (await import("./v2/greenness.js")).greenness(parseArgs(process.argv.slice(3)));
+    break;
+  case "booking-detect":
+    await (await import("./v2/booking-detect.js")).bookingDetect(parseArgs(process.argv.slice(3)));
+    break;
+  case "summarize":
+    await (await import("./v2/summarize.js")).summarize(parseArgs(process.argv.slice(3)));
+    break;
+  case "load-v2":
+    await (await import("./v2/load-v2.js")).loadV2(parseArgs(process.argv.slice(3)));
     break;
   case "seed-lists":
     await seedLists();
@@ -105,8 +134,10 @@ switch (cmd) {
       "usage: pnpm etl <extract|transform|report|load|all|" +
         "extract-holes|enrich-holes|enrich-par|extract-holes-geom|enrich-length|" +
         "enrich-elevation|enrich-setting|enrich-wind|enrich-season|enrich-wikidata|enrich-city|" +
-        "report-intel|pins|seed-lists|embed|describe|icon|scrub|photos|photos-report|photos-upload> " +
-        "[--force] [--state=XX] [--limit=N] [--redo-sparse]",
+        "report-intel|pins|seed-lists|embed|describe|icon|scrub|photos|photos-report|photos-upload|" +
+        "course|holes-v2|scene|dna|greenness|booking-detect|summarize|load-v2> " +
+        "[--force] [--state=XX] [--limit=N] [--redo-sparse] [--out=FILE] [--provider local|anthropic]\n" +
+        "V2 commands: --slug <slug> (repeatable) | --course <way/123|relation/123> | --all, plus --dry-run",
     );
     process.exit(1);
 }

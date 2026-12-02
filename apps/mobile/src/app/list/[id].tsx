@@ -6,6 +6,7 @@ import { useAuth } from "../../providers/auth";
 import { skin } from "../../skin";
 import { colors, spacing, type } from "../../ui/theme";
 import { useListItems, useLists, useMyLogs, useRemoveFromList } from "../../lib/data";
+import { CompareBar, toggleCompare } from "../../ui/golf";
 
 export default function ListScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -15,6 +16,8 @@ export default function ListScreen() {
   const { data: items, isPending } = useListItems(id ?? "");
   const { data: logs } = useMyLogs();
   const removeFromList = useRemoveFromList();
+  const [comparing, setComparing] = React.useState(false);
+  const [picked, setPicked] = React.useState<string[]>([]);
 
   const list = lists?.find((l) => l.id === id);
   const isMine = list?.owner_id != null && list.owner_id === session?.user.id;
@@ -57,15 +60,27 @@ export default function ListScreen() {
         options={{
           title: list?.title ?? "List",
           headerRight: () => (
-            <Pressable onPress={shareList} hitSlop={10}>
-              <Ionicons name="share-outline" size={22} color={colors.primary} />
-            </Pressable>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
+              <Pressable
+                onPress={() => {
+                  setComparing((c) => !c);
+                  setPicked([]);
+                }}
+                hitSlop={10}
+                accessibilityLabel="Compare courses"
+              >
+                <Ionicons name={comparing ? "git-compare" : "git-compare-outline"} size={22} color={colors.primary} />
+              </Pressable>
+              <Pressable onPress={shareList} hitSlop={10}>
+                <Ionicons name="share-outline" size={22} color={colors.primary} />
+              </Pressable>
+            </View>
           ),
         }}
       />
       <FlatList
         style={{ backgroundColor: colors.background }}
-        contentContainerStyle={{ padding: spacing.md }}
+        contentContainerStyle={{ padding: spacing.md, paddingBottom: comparing ? 96 : spacing.md }}
         data={items ?? []}
         keyExtractor={(i) => i.place.id}
         ListHeaderComponent={
@@ -82,7 +97,22 @@ export default function ListScreen() {
         renderItem={({ item }) => {
           const visited = visitedIds.has(item.place.id);
           return (
-            <Pressable style={styles.row} onPress={() => router.push(`/place/${item.place.slug}`)}>
+            <Pressable
+              style={styles.row}
+              onPress={() =>
+                comparing
+                  ? setPicked((p) => toggleCompare(p, item.place.slug))
+                  : router.push(`/place/${item.place.slug}`)
+              }
+            >
+              {comparing && (
+                <Ionicons
+                  name={picked.includes(item.place.slug) ? "checkbox" : "square-outline"}
+                  size={20}
+                  color={picked.includes(item.place.slug) ? colors.primary : colors.textSecondary}
+                  style={{ marginRight: spacing.sm }}
+                />
+              )}
               <Ionicons
                 name={visited ? "checkmark-circle" : "ellipse-outline"}
                 size={22}
@@ -110,6 +140,13 @@ export default function ListScreen() {
           </Text>
         }
       />
+      {comparing && (
+        <CompareBar
+          count={picked.length}
+          onClear={() => setPicked([])}
+          onCompare={() => router.push(`/compare?slugs=${encodeURIComponent(picked.join(","))}`)}
+        />
+      )}
     </>
   );
 }

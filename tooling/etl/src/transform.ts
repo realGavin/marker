@@ -26,7 +26,7 @@ function accessOf(tags: Record<string, string>): PlaceRow["attrs"]["access"] {
   return "unknown";
 }
 
-function toRow(el: OsmElement, state: string): PlaceRow | null {
+export function toRow(el: OsmElement, state: string): PlaceRow | null {
   const tags = el.tags ?? {};
   const name = tags["name"]?.trim();
   const lat = el.lat ?? el.center?.lat;

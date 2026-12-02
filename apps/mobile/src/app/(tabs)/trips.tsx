@@ -19,7 +19,8 @@ import { skin } from "../../skin";
 import { colors, radii, spacing, type } from "../../ui/theme";
 import { searchPins } from "../../lib/pins";
 import { dayDate, localDateString, nextMonthStart } from "../../lib/dates";
-import { useAuth } from "../../providers/auth";
+import { useAuth, useRequireSignIn } from "../../providers/auth";
+import { SignInPrompt } from "../../ui/SignInPrompt";
 import {
   fetchPlaceBySlug,
   friendErrorMessage,
@@ -117,6 +118,8 @@ async function ensureCommunityTermsAccepted(): Promise<boolean> {
 
 export default function TripsScreen() {
   const router = useRouter();
+  const { session } = useAuth();
+  const requireSignIn = useRequireSignIn();
   const scrollRef = useRef<ScrollView>(null);
   const { data: savedPlans } = useTripPlans();
   const planTrip = usePlanTrip();
@@ -241,6 +244,7 @@ export default function TripsScreen() {
   });
 
   const generate = async (brief: TripBrief) => {
+    if (!requireSignIn("Sign in to plan a golf trip.")) return;
     setErrorText(null);
     setDecline(null);
     setResult(null);
@@ -408,6 +412,7 @@ export default function TripsScreen() {
           <Pressable
             style={styles.joinButton}
             onPress={() =>
+              requireSignIn("Sign in to join a tee-time reminder.") &&
               Alert.prompt(
                 `Join a ${skin.vocab.visitTime.toLowerCase()} reminder`,
                 "Enter the invite code",
@@ -438,6 +443,7 @@ export default function TripsScreen() {
           <Pressable
             style={styles.joinButton}
             onPress={() =>
+              requireSignIn("Sign in to join a friend's trip.") &&
               Alert.prompt("Join a trip", "Enter the 6-letter invite code", async (code) => {
                 if (!code?.trim()) return;
                 try {
@@ -452,9 +458,15 @@ export default function TripsScreen() {
             <Text style={styles.joinButtonText}>Join a trip</Text>
           </Pressable>
         </View>
-        {(savedPlans ?? []).length === 0 && (
+        {!session ? (
+          <SignInPrompt
+            icon="airplane-outline"
+            title="Your trips"
+            body="Sign in to save trips, plan with friends and join a trip with an invite code."
+          />
+        ) : (savedPlans ?? []).length === 0 ? (
           <Text style={type.caption}>Trips you build or join appear here.</Text>
-        )}
+        ) : null}
         {(savedPlans ?? []).map((p) => (
           <TripCard key={p.id} plan={p} />
         ))}
@@ -1135,11 +1147,13 @@ function TemplateCard({
   const [open, setOpen] = useState(false);
   const { data: places } = useTemplatePlaces(template.placeSlugs);
   const createTrip = useCreateTrip();
+  const requireSignIn = useRequireSignIn();
   const [adopted, setAdopted] = useState(false);
 
   // distribute the template's stops evenly across its day count
   const adopt = async () => {
     if (!places?.length) return;
+    if (!requireSignIn("Sign in to save this trip as your own.")) return;
     const perDay = Math.ceil(places.length / template.days);
     const days = Array.from({ length: template.days }, (_x, i) => ({
       day: i + 1,

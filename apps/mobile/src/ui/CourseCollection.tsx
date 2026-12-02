@@ -2,17 +2,24 @@ import React, { useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { skin } from "../../skin";
-import { colors, spacing, type } from "../../ui/theme";
-import { useMyLogs } from "../../lib/data";
+import { skin } from "../skin";
+import { colors, spacing, type } from "./theme";
+import { useMyLogs } from "../lib/data";
+import { CompareBar, toggleCompare } from "./golf";
 
 const shownRating = (r: number) => (r / 2).toFixed(r % 2 ? 1 : 0);
 
-export default function LogScreen() {
+/**
+ * My Golf → Played / Want to play pane (was the My courses tab). Sort, open,
+ * or pick 2–3 to compare.
+ */
+export function CourseCollection({ tab }: { tab: "visited" | "want" }) {
   const router = useRouter();
   const { data: logs, isPending } = useMyLogs();
-  const [tab, setTab] = useState<"visited" | "want">("visited");
   const [sort, setSort] = useState<"recent" | "name" | "rating">("recent");
+  // Compare mode: rows toggle into a 2–3 course selection instead of opening.
+  const [comparing, setComparing] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
 
   const rows = (logs ?? [])
     .filter((l) => l.status === tab)
@@ -24,21 +31,6 @@ export default function LogScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.segment}>
-        {(["visited", "want"] as const).map((t) => (
-          <Pressable
-            key={t}
-            style={[styles.segmentButton, tab === t && styles.segmentActive]}
-            onPress={() => setTab(t)}
-          >
-            <Text style={[styles.segmentText, tab === t && { color: "#FFF" }]}>
-              {t === "visited" ? skin.vocab.visited : skin.vocab.wantTo}
-              {logs ? ` (${(logs ?? []).filter((l) => l.status === t).length})` : ""}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-
       <View style={styles.sortRow}>
         {(["recent", "name", "rating"] as const).map((s) => (
           <Pressable key={s} onPress={() => setSort(s)}>
@@ -47,14 +39,41 @@ export default function LogScreen() {
             </Text>
           </Pressable>
         ))}
+        <View style={{ flex: 1 }} />
+        <Pressable
+          onPress={() => {
+            setComparing((c) => !c);
+            setPicked([]);
+          }}
+          hitSlop={6}
+        >
+          <Text style={[styles.sortText, comparing && { color: colors.primary, fontWeight: "700" }]}>
+            {comparing ? "Done" : "Compare"}
+          </Text>
+        </Pressable>
       </View>
 
       <FlatList
-        contentContainerStyle={{ padding: spacing.md, paddingTop: 0 }}
+        contentContainerStyle={{ padding: spacing.md, paddingTop: 0, paddingBottom: comparing ? 96 : spacing.md }}
         data={rows}
         keyExtractor={(l) => l.place_id}
         renderItem={({ item }) => (
-          <Pressable style={styles.row} onPress={() => router.push(`/place/${item.place.slug}`)}>
+          <Pressable
+            style={styles.row}
+            onPress={() =>
+              comparing
+                ? setPicked((p) => toggleCompare(p, item.place.slug))
+                : router.push(`/place/${item.place.slug}`)
+            }
+          >
+            {comparing && (
+              <Ionicons
+                name={picked.includes(item.place.slug) ? "checkbox" : "square-outline"}
+                size={20}
+                color={picked.includes(item.place.slug) ? colors.primary : colors.textSecondary}
+                style={{ marginRight: spacing.sm }}
+              />
+            )}
             <View style={{ flex: 1 }}>
               <Text style={type.body} numberOfLines={1}>{item.place.name}</Text>
               <Text style={type.caption}>
@@ -76,28 +95,26 @@ export default function LogScreen() {
               {isPending ? "Loading…" : "Nothing here yet."}
             </Text>
             <Text style={[type.caption, { marginTop: spacing.xs, textAlign: "center" }]}>
-              Find a {skin.vocab.place} on the map and mark it.
+              {tab === "visited"
+                ? `Mark a ${skin.vocab.place} as played from its page or the map.`
+                : `Tap Save on any ${skin.vocab.place} in Explore.`}
             </Text>
           </View>
         }
       />
+      {comparing && (
+        <CompareBar
+          count={picked.length}
+          onClear={() => setPicked([])}
+          onCompare={() => router.push(`/compare?slugs=${encodeURIComponent(picked.join(","))}`)}
+        />
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  segment: {
-    flexDirection: "row",
-    margin: spacing.md,
-    marginBottom: 0,
-    backgroundColor: colors.surface,
-    borderRadius: 3,
-    padding: 3,
-  },
-  segmentButton: { flex: 1, height: 38, borderRadius: 3, alignItems: "center", justifyContent: "center" },
-  segmentActive: { backgroundColor: colors.primary },
-  segmentText: { fontSize: 14, fontWeight: "600", color: colors.textPrimary },
   sortRow: { flexDirection: "row", gap: spacing.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   sortText: { fontSize: 13, color: colors.textSecondary },
   row: {

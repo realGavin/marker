@@ -10,6 +10,21 @@ export interface OsmElement {
   tags?: Record<string, string>;
 }
 
+/** Contract §4.6 `places.attrs.dna`. */
+export interface CourseDna {
+  style: "parkland" | "desert" | "links" | "coastal" | "mountain";
+  hilliness: number;
+  walkability: number;
+  fairwayWidthYds: number | null;
+  treeCoverPct: number;
+  waterHoles: number;
+  bunkerCount: number;
+  difficulty: "easy" | "moderate" | "hard";
+  difficultyIndex: number;
+  method: "dna-v1";
+  computedAt: string;
+}
+
 /** Normalized course row, mirrors public.places. */
 export interface PlaceRow {
   niche_id: string;
@@ -59,6 +74,10 @@ export interface PlaceRow {
      * of presenting a nearest-neighbor guess as a stated fact.
      */
     cityApprox?: boolean;
+    /** Coarse green-fee band (never an exact price). Drives the price1..price4 pin tags. */
+    greenFeeBand?: "$" | "$$" | "$$$" | "$$$$";
+    /** V2 course DNA (contract §4.6), written by `etl dna`. Every number is derived. */
+    dna?: CourseDna;
   };
   source: "osm" | "manual";
   source_ref: string; // e.g. "way/12345" or "manual/<slug>"

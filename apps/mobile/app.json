@@ -27,7 +27,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Marker uses your location to show places near you."
+          "locationWhenInUsePermission": "Marker uses your location to show courses near you, estimate drive times, and — only if you turn it on — offer to add a tee photo when you're on a tee."
         }
       ],
       [
@@ -38,7 +38,15 @@
           "imageWidth": 76
         }
       ],
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Marker uses the camera so you can add a tee photo of the hole you're on.",
+          "photosPermission": false,
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

@@ -11,3 +11,6 @@ android/
 !.env.example
 supabase/.temp/
 tooling/etl/data/
+
+# local GPU env
+tooling/gpu/.venv/

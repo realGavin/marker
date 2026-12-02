@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "deploy": "wrangler deploy",
+    "deploy": "pnpm --filter @marker/viewer build && wrangler deploy",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

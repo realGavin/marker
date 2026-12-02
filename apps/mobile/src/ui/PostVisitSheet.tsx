@@ -8,6 +8,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -19,6 +20,26 @@ import { skin } from "../skin";
 import { colors, radii, spacing, type } from "./theme";
 import { ScoreRow } from "./ConditionScore";
 import { useMyLogs, useReportCondition, useUpsertLog, type ConditionScore } from "../lib/data";
+import { useNotePublic, useSetNotePublic } from "../lib/notes";
+
+/**
+ * "Share my note in the course summary" switch row (architecture §4.6,
+ * `place_logs.note_public`). Controlled; callers decide when to write.
+ */
+export function NotePublicToggle({ value, onChange }: { value: boolean; onChange: (next: boolean) => void }) {
+  return (
+    <View style={styles.toggleRow}>
+      <View style={{ flex: 1 }}>
+        <Text style={type.body}>Share my note in the course summary</Text>
+        <Text style={type.caption}>
+          Your round note — never your name — can help write this course's AI summary for other golfers. Off by
+          default; turn it off any time.
+        </Text>
+      </View>
+      <Switch value={value} onValueChange={onChange} trackColor={{ false: "#DADAD6", true: colors.accentFill }} thumbColor="#FFF" />
+    </View>
+  );
+}
 
 const STAR_SIZE = 32;
 const STAR_HALF = STAR_SIZE / 2;
@@ -114,6 +135,9 @@ export function PostVisitSheet({
 }) {
   const upsertLog = useUpsertLog();
   const reportCondition = useReportCondition();
+  const { data: notePublic } = useNotePublic(placeId);
+  const setNotePublic = useSetNotePublic();
+  const [sharePublic, setSharePublic] = useState(false);
   const { data: myLogs } = useMyLogs();
   const existingNote = myLogs?.find((l) => l.place_id === placeId)?.note ?? null;
   const noteToSave = note !== undefined ? note : existingNote;
@@ -131,6 +155,11 @@ export function PostVisitSheet({
       setConditionNote("");
     }
   }, [visible]);
+
+  // Seed the switch from the stored flag each time the sheet opens.
+  useEffect(() => {
+    if (visible) setSharePublic(notePublic === true);
+  }, [visible, notePublic]);
 
   useEffect(() => {
     const willShow = Keyboard.addListener("keyboardWillShow", () => setKeyboardVisible(true));
@@ -171,6 +200,12 @@ export function PostVisitSheet({
       setSaving(false);
       Alert.alert("Couldn't save", "Please try again.");
       return;
+    }
+
+    // The row exists now, so the flag has something to land on. Best-effort:
+    // a failure leaves the previous (default private) value in place.
+    if (sharePublic !== (notePublic === true)) {
+      await setNotePublic.mutateAsync({ placeId, isPublic: sharePublic }).catch(() => {});
     }
 
     // The visit + rating are saved as of here, regardless of what happens
@@ -260,6 +295,8 @@ export function PostVisitSheet({
                 Note only saves when a single condition is scored — score just one aspect to attach it.
               </Text>
             )}
+
+            <NotePublicToggle value={sharePublic} onChange={setSharePublic} />
           </ScrollView>
 
           <Pressable
@@ -291,6 +328,15 @@ const styles = StyleSheet.create({
   ratingRow: { flexDirection: "row", gap: 4, marginTop: spacing.md },
   starWrap: { width: STAR_SIZE, height: STAR_SIZE, alignItems: "center", justifyContent: "center" },
   starHitZone: { position: "absolute", top: 0, width: STAR_HALF, height: STAR_SIZE },
+  toggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    paddingTop: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairline,
+  },
   noteInput: {
     marginTop: spacing.sm,
     minHeight: 56,

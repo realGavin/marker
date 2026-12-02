@@ -15,6 +15,8 @@ import { skin } from "../skin";
 import { getSupabase } from "../lib/supabase";
 import { isBackendConfigured } from "../lib/env";
 import { colors, spacing, type } from "../ui/theme";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useAuth } from "../providers/auth";
 
 /**
  * Value-prop carousel shown before sign-in. State-driven paging: programmatic
@@ -69,15 +71,44 @@ function Intro({ onDone }: { onDone: () => void }) {
   );
 }
 
+/**
+ * Sign-in sheet (V2, decision 0004). Guests browse freely; this opens as a
+ * modal when they try something that needs an account (`why` says what), or
+ * from the account button. It closes itself as soon as a session exists, so
+ * the golfer lands back where they were — or on onboarding for a new account
+ * (the root gate redirects there).
+ */
 export default function SignIn() {
-  const [introDone, setIntroDone] = useState(false);
-  if (!introDone && skin.introSlides.length > 0) {
-    return <Intro onDone={() => setIntroDone(true)} />;
-  }
-  return <SignInForm />;
+  const { why } = useLocalSearchParams<{ why?: string }>();
+  const router = useRouter();
+  const { session } = useAuth();
+  // A golfer who tapped Save wants to save, not read a carousel first.
+  const [introDone, setIntroDone] = useState(!!why);
+
+  const close = React.useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
+  }, [router]);
+
+  React.useEffect(() => {
+    if (session) close();
+  }, [session, close]);
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      {!introDone && skin.introSlides.length > 0 ? (
+        <Intro onDone={() => setIntroDone(true)} />
+      ) : (
+        <SignInForm why={why} />
+      )}
+      <Pressable style={styles.close} onPress={close} hitSlop={12} accessibilityLabel="Close">
+        <Ionicons name="close" size={26} color={colors.textSecondary} />
+      </Pressable>
+    </View>
+  );
 }
 
-function SignInForm() {
+function SignInForm({ why }: { why?: string }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [mode, setMode] = useState<"signIn" | "signUp" | "reset">("signIn");
@@ -185,8 +216,8 @@ function SignInForm() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <Text style={type.title}>{skin.vocab.appName}</Text>
-      <Text style={[type.caption, { marginBottom: spacing.xl }]}>
-        Your {skin.vocab.places}, on the map.
+      <Text style={[type.caption, { marginBottom: spacing.xl, textAlign: "center" }]}>
+        {why ?? `Your ${skin.vocab.places}, on the map.`}
       </Text>
 
       {appleAvailable && (
@@ -290,6 +321,7 @@ function SignInForm() {
 }
 
 const styles = StyleSheet.create({
+  close: { position: "absolute", top: spacing.lg, right: spacing.lg },
   introContainer: {
     flex: 1,
     backgroundColor: colors.background,

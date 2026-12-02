@@ -117,6 +117,9 @@ const CODE_TO_STATE_NAME: Record<string, string> = Object.fromEntries(
   US_STATE_LIST.map(([name, code]) => [code, name]),
 );
 
+/** "CA" -> "California" (falls back to the code). */
+export const stateName = (code: string): string => CODE_TO_STATE_NAME[code] ?? code;
+
 /** A filter chip supplied by the active skin (skin.pinFilters), kept minimal so this file never imports a skin. */
 export interface PinFilterOption {
   key: string;

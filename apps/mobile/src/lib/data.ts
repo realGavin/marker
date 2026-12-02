@@ -31,7 +31,7 @@ export interface ListSummary {
   itemCount: number;
 }
 
-const sb = () => {
+export const sb = () => {
   const s = getSupabase();
   if (!s) throw new Error("backend not configured");
   return s;
@@ -150,7 +150,8 @@ export function useLists() {
   const { session } = useAuth();
   return useQuery({
     queryKey: ["lists", session?.user.id],
-    enabled: !!session,
+    // No session gate: RLS returns curated lists to guests and curated + own
+    // lists to a signed-in golfer.
     queryFn: async (): Promise<ListSummary[]> => {
       const { data, error } = await sb()
         .from("lists")
@@ -164,6 +165,27 @@ export function useLists() {
         owner_id: l.owner_id,
         itemCount: (l.list_items as unknown as Array<{ count: number }>)[0]?.count ?? 0,
       }));
+    },
+  });
+}
+
+/** Free accounts can keep this many personal lists; Pro is unlimited (paywall copy). */
+export const FREE_LIST_LIMIT = 3;
+
+/**
+ * Ids of the golfer's OWN lists that already hold this course — drives the
+ * checkboxes in the Save sheet. RLS also returns curated rows, so the caller
+ * intersects with its own list ids.
+ */
+export function usePlaceListIds(placeId: string | undefined) {
+  const { session } = useAuth();
+  return useQuery({
+    queryKey: ["list-items", "by-place", placeId, session?.user.id],
+    enabled: !!session && !!placeId,
+    queryFn: async (): Promise<string[]> => {
+      const { data, error } = await sb().from("list_items").select("list_id").eq("place_id", placeId!);
+      if (error) throw error;
+      return (data ?? []).map((r) => r.list_id as string);
     },
   });
 }
@@ -613,6 +635,7 @@ export function useRemoveFromList() {
     },
     onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ["list-items", v.listId] });
+      qc.invalidateQueries({ queryKey: ["list-items", "by-place", v.placeId] });
       qc.invalidateQueries({ queryKey: ["lists"] });
     },
   });
@@ -629,6 +652,7 @@ export function useAddToList() {
     },
     onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ["list-items", v.listId] });
+      qc.invalidateQueries({ queryKey: ["list-items", "by-place", v.placeId] });
       qc.invalidateQueries({ queryKey: ["lists"] });
     },
   });
@@ -838,10 +862,9 @@ export interface RatedPlace {
  * (e.g. in a useMemo), never store one in query state.
  */
 export function useRatedPlaces() {
-  const { session } = useAuth();
   return useQuery({
     queryKey: ["rated-places"],
-    enabled: !!session,
+    // Public aggregate (granted to anon): guests see ratings and condition flags too.
     staleTime: 3600_000, // >=1hr: this list moves slowly; no reason to refetch per visit
     queryFn: async (): Promise<Record<string, RatedPlace>> => {
       try {
@@ -983,10 +1006,9 @@ export interface FlaggedPlace {
  * this avoids repeating.
  */
 export function useFlaggedPlaces() {
-  const { session } = useAuth();
   return useQuery({
     queryKey: ["flagged-places"],
-    enabled: !!session,
+    // Public aggregate (granted to anon): guests see ratings and condition flags too.
     staleTime: 3600_000, // >=1hr: same slow-moving, app-wide fetch cadence as useRatedPlaces
     queryFn: async (): Promise<Record<string, FlaggedPlace>> => {
       try {

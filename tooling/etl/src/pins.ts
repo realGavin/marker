@@ -37,6 +37,17 @@ function tags(r: PlaceRow): string[] {
     if (r.attrs.lengthYds < 5800) t.push("short");
     else if (r.attrs.lengthYds > 6800) t.push("long");
   }
+
+  // V2 map filters (contract §6.1). Style from the derived course DNA —
+  // parkland/links are new keys; desert/coastal/mountain reuse the existing
+  // setting keys, so they are only added when setting didn't already emit them.
+  const dna = r.attrs.dna;
+  if (dna) {
+    if (!t.includes(dna.style)) t.push(dna.style);
+    t.push(dna.difficulty); // easy | moderate | hard
+  }
+  const band = r.attrs.greenFeeBand;
+  if (band) t.push(`price${band.length}`); // $..$$$$ → price1..price4
   return t;
 }
 
@@ -44,11 +55,14 @@ function tags(r: PlaceRow): string[] {
  * Emit the compact pin dataset the map renders from.
  * Format: [slug, name, lat, lng, region, tags, city] tuples (~1.4 MB for 12.6k).
  */
-export async function pins(): Promise<void> {
+export async function pins(outFile?: string): Promise<void> {
   const rows: PlaceRow[] = JSON.parse(await readFile(DATA + "places.json", "utf8"));
   const tuples = rows.map((r) => [r.slug, r.name, r.lat, r.lng, r.region, tags(r), r.city]);
-  await mkdir(APP_ASSET, { recursive: true });
+  // --out=<file> writes somewhere other than the bundled app asset (e.g. for a
+  // single-course bootstrap run that must not clobber the nationwide pin file).
+  const target = outFile ?? APP_ASSET + "pins.json";
+  await mkdir(target.slice(0, target.lastIndexOf("/")), { recursive: true });
   const json = JSON.stringify(tuples);
-  await writeFile(APP_ASSET + "pins.json", json);
-  console.log(`pins: ${tuples.length} written to apps/mobile/assets/data/pins.json (${(json.length / 1e6).toFixed(2)} MB)`);
+  await writeFile(target, json);
+  console.log(`pins: ${tuples.length} written to ${outFile ?? "apps/mobile/assets/data/pins.json"} (${(json.length / 1e6).toFixed(2)} MB)`);
 }

@@ -2,13 +2,13 @@ import React, { useState } from "react";
 import { Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { colors, spacing, type } from "../../ui/theme";
-import { useCreateList, useDeleteList, useListItems, useLists, useMyLogs, useRenameList } from "../../lib/data";
-import { usePurchases } from "../../providers/purchases";
+import { colors, spacing, type } from "./theme";
+import { FREE_LIST_LIMIT, useCreateList, useDeleteList, useListItems, useLists, useMyLogs, useRenameList } from "../lib/data";
+import { usePurchases } from "../providers/purchases";
 
-const FREE_LIST_LIMIT = 3;
 
-export default function ListsScreen() {
+/** My Golf → Lists pane (was the Lists tab): editor's lists with your progress, plus your own lists. */
+export function ListsPane() {
   const router = useRouter();
   const { data: lists, isPending } = useLists();
   const { data: logs } = useMyLogs();
@@ -68,7 +68,7 @@ export default function ListsScreen() {
       keyExtractor={(l) => l.id}
       ListHeaderComponent={
         <View style={styles.headerRow}>
-          <Text style={type.heading}>Bucket lists</Text>
+          <Text style={type.heading}>Lists</Text>
           <Pressable style={styles.newButton} onPress={onCreate}>
             <Ionicons name="add" size={18} color="#FFF" />
             <Text style={styles.newButtonText}>New list</Text>

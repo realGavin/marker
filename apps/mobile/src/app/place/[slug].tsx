@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -24,8 +24,7 @@ import {
   useDeleteLog,
   useSimilarPlaces,
   useLists,
-  useAddToList,
-  useCreateList,
+  usePlaceListIds,
   usePlaceRating,
   useConditions,
   useReportCondition,
@@ -36,13 +35,26 @@ import {
 } from "../../lib/data";
 import { useRouter } from "expo-router";
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { PlacePhoto } from "../../ui/PlacePhoto";
-import { PostVisitSheet, StarRating } from "../../ui/PostVisitSheet";
+import { NotePublicToggle, PostVisitSheet, StarRating } from "../../ui/PostVisitSheet";
+import {
+  BookingCard,
+  CourseConditionsCard,
+  CourseDnaCard,
+  HolesListCard,
+  PreviewHero,
+  SummaryCard,
+  WeatherCard,
+} from "../../ui/CourseSections";
+import { trackCourseEvent } from "../../lib/events";
+import { useNotePublic, useSetNotePublic } from "../../lib/notes";
 import { DraftTravelMinutesRow } from "../../ui/TravelMinutes";
 import { VisitTimeRow } from "../../ui/VisitTimeRow";
 import { scheduleVisitReminders } from "../../lib/reminders";
 import { useVisitTimes, useAddVisitTime, useSetTravelMinutes } from "../../lib/data";
 import { pins } from "../../lib/pins";
+import { bookingLinks, useBookingChannels } from "../../lib/booking";
+import { useRequireSignIn } from "../../providers/auth";
+import { SaveSheet } from "../../ui/SaveSheet";
 
 /** Rating stored as 0–20 (half steps); shown as 0–10. */
 const shownRating = (r: number) => (r / 2).toFixed(r % 2 ? 1 : 0);
@@ -78,10 +90,15 @@ export default function PlaceScreen() {
   const upsert = useUpsertLog();
   const remove = useDeleteLog();
   const { data: allLists } = useLists();
-  const addToList = useAddToList();
-  const createList = useCreateList();
-  const [listPickerOpen, setListPickerOpen] = useState(false);
-  const myLists = (allLists ?? []).filter((l) => l.owner_id !== null);
+  const { data: inLists } = usePlaceListIds(place?.id);
+  const myListIds = new Set((allLists ?? []).filter((l) => l.owner_id !== null).map((l) => l.id));
+  const inMyLists = (inLists ?? []).filter((id) => myListIds.has(id)).length;
+  const [saveOpen, setSaveOpen] = useState(false);
+  const requireSignIn = useRequireSignIn();
+  const { data: bookingRows } = useBookingChannels(place?.id);
+  const canBook = bookingLinks(bookingRows).length > 0;
+  const scrollRef = useRef<ScrollView>(null);
+  const sectionY = useRef<Record<string, number>>({});
   const { data: visitTimes } = useVisitTimes();
   const addVisitTime = useAddVisitTime();
   const setTravelMinutes = useSetTravelMinutes();
@@ -109,6 +126,14 @@ export default function PlaceScreen() {
     setNote(myLog?.note ?? "");
     setRating(myLog?.rating ?? null);
   }, [myLog?.note, myLog?.rating]);
+
+  const { data: notePublic } = useNotePublic(place?.id);
+  const setNotePublic = useSetNotePublic();
+
+  // Course analytics (aggregate counts only; server dedupes per day).
+  useEffect(() => {
+    if (place?.id) trackCourseEvent(place.id, "view");
+  }, [place?.id]);
 
   if (isPending) {
     return (
@@ -158,6 +183,10 @@ export default function PlaceScreen() {
   const myVisitTimes = (visitTimes ?? []).filter(
     (v) => v.place_id === place.id && new Date(v.at).getTime() > Date.now(),
   );
+  // Already sorted ascending by useVisitTimes: the first is the next one.
+  const nextTeeTime = myVisitTimes[0] ? new Date(myVisitTimes[0].at) : null;
+  const openHoles = (hole?: number) =>
+    router.push(`/course/${encodeURIComponent(place.slug)}/holes${hole ? `?hole=${hole}` : ""}`);
 
   const confirmVisitTime = async () => {
     try {
@@ -184,20 +213,26 @@ export default function PlaceScreen() {
     }
   };
 
-  const setStatus = (next: "visited" | "want") => {
-    if (status === next) {
-      remove.mutate(place.id);
+  /** Played toggle. Un-marking deletes the log (rating and note too), so it asks first. */
+  const togglePlayed = () => {
+    if (!requireSignIn("Sign in to log courses you've played.")) return;
+    if (status === "visited") {
+      Alert.alert(`Remove from ${skin.vocab.visited}?`, "Your rating and note for this course will be deleted.", [
+        { text: "Cancel", style: "cancel" },
+        { text: "Remove", style: "destructive", onPress: () => remove.mutate(place.id) },
+      ]);
       return;
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     upsert.mutate(
-      { placeId: place.id, status: next, rating, note: note || null },
-      {
-        onSuccess: () => {
-          if (next === "visited" && rating == null) setPostVisitOpen(true);
-        },
-      },
+      { placeId: place.id, status: "visited", rating, note: note || null },
+      { onSuccess: () => rating == null && setPostVisitOpen(true) },
     );
+  };
+
+  const openSave = () => {
+    if (!requireSignIn("Sign in to save courses to Want to play and your lists.")) return;
+    setSaveOpen(true);
   };
 
   const saveDetails = (r: number | null) => {
@@ -207,13 +242,226 @@ export default function PlaceScreen() {
     }
   };
 
+  // ---- relationship-aware layout (V2, decision 0004) ----
+  // The same page, reordered by where the golfer is with this course:
+  // a booked round beats played, which beats saved, which beats new.
+  type Relationship = "new" | "want" | "upcoming" | "played";
+  const saved = status === "want" || inMyLists > 0;
+  const relationship: Relationship =
+    myVisitTimes.length > 0 ? "upcoming" : status === "visited" ? "played" : saved ? "want" : "new";
+
+  type SectionId =
+    | "teeTimes" | "yourRating" | "facts" | "booking" | "dna" | "conditions"
+    | "pulse" | "weather" | "summary" | "holes" | "description" | "similar";
+  const ORDER: Record<Relationship, SectionId[]> = {
+    // never been: what is it like, what do golfers say
+    new: ["facts", "summary", "dna", "holes", "conditions", "pulse", "weather", "booking", "teeTimes", "description", "similar"],
+    // saved: get it booked, check it's in shape
+    want: ["booking", "teeTimes", "conditions", "weather", "facts", "dna", "holes", "summary", "pulse", "description", "similar"],
+    // round coming up: prepare
+    upcoming: ["teeTimes", "weather", "holes", "conditions", "pulse", "booking", "facts", "dna", "summary", "description", "similar"],
+    // played: your history first
+    played: ["yourRating", "holes", "conditions", "pulse", "summary", "facts", "dna", "booking", "teeTimes", "weather", "description", "similar"],
+  };
+
+  const banner =
+    relationship === "upcoming" && nextTeeTime
+      ? {
+          icon: "calendar-outline",
+          text: `${skin.vocab.visitTime} ${nextTeeTime.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`,
+        }
+      : relationship === "played"
+        ? { icon: "checkmark-done", text: rating != null ? `You've played here · ${shownRating(rating)} / 10` : "You've played here" }
+        : relationship === "want"
+          ? { icon: "bookmark", text: status === "want" ? `On your ${skin.vocab.wantTo} list` : "Saved to your lists" }
+          : null;
+
+  const sections: Record<SectionId, React.ReactNode> = {
+    teeTimes: (
+      <>
+        <Pressable
+          style={styles.addToList}
+          onPress={() => {
+            if (!requireSignIn("Sign in to set tee-time reminders.")) return;
+            setTimePickerOpen(!timePickerOpen);
+          }}
+        >
+          <Ionicons name="alarm-outline" size={18} color={colors.primary} />
+          <Text style={styles.addToListText}>{skin.vocab.setVisitTimeReminder}</Text>
+          <Ionicons name={timePickerOpen ? "chevron-up" : "chevron-down"} size={15} color={colors.textSecondary} />
+        </Pressable>
+        {timePickerOpen && (
+          <View style={styles.card}>
+            <DateTimePicker
+              value={draftTime}
+              mode="datetime"
+              display="spinner"
+              minimumDate={new Date()}
+              minuteInterval={10}
+              onChange={(_e, d) => d && setDraftTime(d)}
+            />
+            <DraftTravelMinutesRow minutes={draftTravelMinutes} onChange={setDraftTravelMinutes} />
+            <Pressable
+              style={[styles.button, addVisitTime.isPending && { opacity: 0.6 }]}
+              disabled={addVisitTime.isPending}
+              onPress={confirmVisitTime}
+            >
+              <Text style={styles.buttonText}>Remind me the evening before & when it's time to leave</Text>
+            </Pressable>
+          </View>
+        )}
+        {myVisitTimes.length > 0 && (
+          <View style={styles.card}>
+            <Text style={type.heading}>{skin.vocab.visitTimes}</Text>
+            {myVisitTimes.map((v) => (
+              <VisitTimeRow key={v.id} visit={v} />
+            ))}
+          </View>
+        )}
+      </>
+    ),
+    yourRating:
+      status === "visited" ? (
+        <View style={styles.card}>
+          <Text style={type.heading}>Your rating</Text>
+          {/* Same half-tap StarRating the post-visit sheet uses (see M2) —
+              one rating control app-wide. */}
+          <StarRating value={rating} onChange={saveDetails} />
+          {rating != null && <Text style={type.caption}>{shownRating(rating)} / 10</Text>}
+          <TextInput
+            style={styles.noteInput}
+            placeholder="Add a note…"
+            placeholderTextColor={colors.textSecondary}
+            value={note}
+            onChangeText={setNote}
+            onEndEditing={() =>
+              upsert.mutate(
+                { placeId: place.id, status: "visited", rating, note: note || null },
+                {
+                  onSuccess: () => {
+                    setNoteSaved(true);
+                    setTimeout(() => setNoteSaved(false), 2000);
+                  },
+                },
+              )
+            }
+            multiline
+          />
+          {noteSaved && <Text style={[type.caption, { color: colors.primary, marginTop: spacing.xs }]}>Saved ✓</Text>}
+          <NotePublicToggle
+            value={notePublic === true}
+            onChange={(next) => setNotePublic.mutate({ placeId: place.id, isPublic: next })}
+          />
+        </View>
+      ) : null,
+    facts:
+      facts.length > 0 ? (
+        <View style={styles.card}>
+          {/* instrument strip: whichever facts the skin gave a cluster payload */}
+          {clusterFacts.length > 0 && (
+            <View style={styles.instrumentRow}>
+              {clusterFacts.map((f, i, arr) => (
+                <View key={f.label} style={[styles.instrument, i < arr.length - 1 && styles.instrumentDivider]}>
+                  <Text style={type.numeral}>{f.cluster.numeral}</Text>
+                  <Text style={type.label}>{f.cluster.unit}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+          {rowFacts.map((f) => (
+            <View key={f.label} style={styles.factRow}>
+              <Text style={[type.label, { width: 100 }]}>{f.label}</Text>
+              <Text style={type.body}>{f.value}</Text>
+            </View>
+          ))}
+          {showDataFootnote && (
+            <Text style={[type.caption, { fontSize: 10, marginTop: spacing.sm }]}>
+              Some facts are derived from open map and climate data.
+            </Text>
+          )}
+        </View>
+      ) : null,
+    booking: <BookingCard placeId={place.id} teeTimeIso={nextTeeTime?.toISOString()} />,
+    dna: <CourseDnaCard attrs={place.attrs} />,
+    conditions: <CourseConditionsCard placeId={place.id} />,
+    // Golfer condition reports (incl. community aeration) + community rating.
+    pulse: <CommunityPulse placeId={place.id} />,
+    weather: <WeatherCard lat={pin?.lat} lng={pin?.lng} teeTime={nextTeeTime} />,
+    summary: <SummaryCard placeId={place.id} />,
+    holes: <HolesListCard placeId={place.id} onOpenHole={openHoles} />,
+    description: (
+      <View style={styles.card}>
+        <Text style={type.body}>{place.description ?? "Description coming soon."}</Text>
+      </View>
+    ),
+    similar:
+      similar && similar.length > 0 ? (
+        <View style={styles.card}>
+          <Text style={type.heading}>Similar {skin.vocab.places}</Text>
+          {similar.map((sp) => (
+            <Pressable key={sp.id} style={styles.similarRow} onPress={() => router.push(`/place/${sp.slug}`)}>
+              <View style={{ flex: 1 }}>
+                <Text style={type.body} numberOfLines={1}>{sp.name}</Text>
+                <Text style={type.caption}>{[sp.city, sp.region].filter(Boolean).join(", ")}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+            </Pressable>
+          ))}
+        </View>
+      ) : null,
+  };
+
+  const scrollTo = (id: SectionId) => {
+    const y = sectionY.current[id];
+    if (y != null) scrollRef.current?.scrollTo({ y: Math.max(0, y - spacing.md), animated: true });
+  };
+
   return (
     <>
       <Stack.Screen options={{ title: place.name, headerBackTitle: "Back" }} />
-      <ScrollView style={styles.container} contentContainerStyle={{ padding: spacing.md, paddingBottom: spacing.xl * 2 }}>
-        <PlacePhoto slug={place.slug} height={190} style={{ marginBottom: spacing.md }} />
+      <ScrollView
+        ref={scrollRef}
+        style={styles.container}
+        contentContainerStyle={{ padding: spacing.md, paddingBottom: spacing.xl * 2 }}
+      >
+        <PreviewHero placeId={place.id} slug={place.slug} onWalk={openHoles} />
         <Text style={type.title}>{place.name}</Text>
         {location ? <Text style={[type.caption, { marginTop: spacing.xs }]}>{location}</Text> : null}
+
+        {banner && (
+          <View style={styles.banner}>
+            <Ionicons name={banner.icon as never} size={15} color={colors.primary} />
+            <Text style={[type.caption, { color: colors.textPrimary, flex: 1 }]}>{banner.text}</Text>
+          </View>
+        )}
+
+        {/* Primary actions: book (partner link-out), save, log a play. */}
+        <View style={styles.statusRow}>
+          {canBook && (
+            <Pressable style={[styles.statusButton, styles.statusActive]} onPress={() => scrollTo("booking")}>
+              <Ionicons name="calendar-outline" size={18} color="#FFF" />
+              <Text style={[styles.statusText, { color: "#FFF" }]}>Book</Text>
+            </Pressable>
+          )}
+          <Pressable style={[styles.statusButton, saved && styles.statusActiveWant]} onPress={openSave}>
+            <Ionicons name={saved ? "bookmark" : "bookmark-outline"} size={18} color={saved ? "#FFF" : colors.accent} />
+            <Text style={[styles.statusText, { color: saved ? "#FFF" : colors.accent }]}>{saved ? "Saved" : "Save"}</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.statusButton, status === "visited" && styles.statusActive]}
+            onPress={togglePlayed}
+            disabled={upsert.isPending || remove.isPending}
+          >
+            <Ionicons
+              name={status === "visited" ? "checkmark-circle" : "checkmark-circle-outline"}
+              size={19}
+              color={status === "visited" ? "#FFF" : colors.primary}
+            />
+            <Text style={[styles.statusText, status === "visited" && { color: "#FFF" }]}>
+              {status === "visited" ? skin.vocab.visited : "Log play"}
+            </Text>
+          </Pressable>
+        </View>
 
         {quickActions.length > 0 && (
           <View style={styles.quickActionsRow}>
@@ -242,196 +490,25 @@ export default function PlaceScreen() {
           </View>
         )}
 
-        <View style={styles.statusRow}>
-          <Pressable
-            style={[styles.statusButton, status === "visited" && styles.statusActive]}
-            onPress={() => setStatus("visited")}
-            disabled={upsert.isPending || remove.isPending}
-          >
-            <Ionicons name={status === "visited" ? "checkmark-circle" : "checkmark-circle-outline"} size={20} color={status === "visited" ? "#FFF" : colors.primary} />
-            <Text style={[styles.statusText, status === "visited" && { color: "#FFF" }]}>{skin.vocab.visited}</Text>
-          </Pressable>
-          <Pressable
-            style={[styles.statusButton, status === "want" && styles.statusActiveWant]}
-            onPress={() => setStatus("want")}
-            disabled={upsert.isPending || remove.isPending}
-          >
-            <Ionicons name={status === "want" ? "bookmark" : "bookmark-outline"} size={18} color={status === "want" ? "#FFF" : colors.accent} />
-            <Text style={[styles.statusText, { color: status === "want" ? "#FFF" : colors.accent }]}>{skin.vocab.wantTo}</Text>
-          </Pressable>
-        </View>
-
-        <Pressable style={styles.addToList} onPress={() => setListPickerOpen(!listPickerOpen)}>
-          <Ionicons name="albums-outline" size={18} color={colors.primary} />
-          <Text style={styles.addToListText}>Add to a list</Text>
-          <Ionicons name={listPickerOpen ? "chevron-up" : "chevron-down"} size={15} color={colors.textSecondary} />
+        <Pressable
+          style={styles.addToList}
+          onPress={() => router.push(`/compare?slugs=${encodeURIComponent(place.slug)}`)}
+        >
+          <Ionicons name="git-compare-outline" size={18} color={colors.primary} />
+          <Text style={styles.addToListText}>Compare with other courses</Text>
         </Pressable>
-        {listPickerOpen && (
-          <View style={styles.card}>
-            {myLists.map((l) => (
-              <Pressable
-                key={l.id}
-                style={styles.listRow}
-                onPress={() => {
-                  addToList.mutate({ listId: l.id, placeId: place.id });
-                  setListPickerOpen(false);
-                  Haptics.selectionAsync().catch(() => {});
-                }}
-              >
-                <Ionicons name="list" size={16} color={colors.primary} />
-                <Text style={type.body}>{l.title}</Text>
-              </Pressable>
-            ))}
-            <Pressable
-              style={styles.listRow}
-              onPress={() => {
-                Alert.prompt("New list", "Name your list", async (title) => {
-                  if (!title?.trim()) return;
-                  // create AND add this place in one step — no dead-end picker reopen
-                  try {
-                    const listId = await createList.mutateAsync(title.trim());
-                    addToList.mutate({ listId, placeId: place.id });
-                    setListPickerOpen(false);
-                    Haptics.selectionAsync().catch(() => {});
-                  } catch {
-                    Alert.alert("Couldn't create list", "Please try again.");
-                  }
-                });
+
+        {ORDER[relationship].map((id) =>
+          sections[id] ? (
+            <View
+              key={id}
+              onLayout={(e) => {
+                sectionY.current[id] = e.nativeEvent.layout.y;
               }}
             >
-              <Ionicons name="add" size={16} color={colors.accent} />
-              <Text style={[type.body, { color: colors.accent }]}>New list…</Text>
-            </Pressable>
-          </View>
-        )}
-
-        <Pressable style={styles.addToList} onPress={() => setTimePickerOpen(!timePickerOpen)}>
-          <Ionicons name="alarm-outline" size={18} color={colors.primary} />
-          <Text style={styles.addToListText}>{skin.vocab.setVisitTimeReminder}</Text>
-          <Ionicons name={timePickerOpen ? "chevron-up" : "chevron-down"} size={15} color={colors.textSecondary} />
-        </Pressable>
-        {timePickerOpen && (
-          <View style={styles.card}>
-            <DateTimePicker
-              value={draftTime}
-              mode="datetime"
-              display="spinner"
-              minimumDate={new Date()}
-              minuteInterval={10}
-              onChange={(_e, d) => d && setDraftTime(d)}
-            />
-            <DraftTravelMinutesRow minutes={draftTravelMinutes} onChange={setDraftTravelMinutes} />
-            <Pressable
-              style={[styles.button, addVisitTime.isPending && { opacity: 0.6 }]}
-              disabled={addVisitTime.isPending}
-              onPress={confirmVisitTime}
-            >
-              <Text style={styles.buttonText}>
-                Remind me the evening before & when it's time to leave
-              </Text>
-            </Pressable>
-          </View>
-        )}
-        {myVisitTimes.length > 0 && (
-          <View style={styles.card}>
-            <Text style={type.heading}>{skin.vocab.visitTimes}</Text>
-            {myVisitTimes.map((v) => (
-              <VisitTimeRow key={v.id} visit={v} />
-            ))}
-          </View>
-        )}
-
-        {status === "visited" && (
-          <View style={styles.card}>
-            <Text style={type.heading}>Your rating</Text>
-            {/* Same half-tap StarRating the post-visit sheet uses (see M2) —
-                one rating control app-wide, not a 10-star row here and a
-                5-star row there rendering the identical stored value two
-                different ways. */}
-            <StarRating value={rating} onChange={saveDetails} />
-            {rating != null && <Text style={type.caption}>{shownRating(rating)} / 10</Text>}
-            <TextInput
-              style={styles.noteInput}
-              placeholder="Add a note…"
-              placeholderTextColor={colors.textSecondary}
-              value={note}
-              onChangeText={setNote}
-              onEndEditing={() =>
-                upsert.mutate(
-                  { placeId: place.id, status: "visited", rating, note: note || null },
-                  {
-                    onSuccess: () => {
-                      setNoteSaved(true);
-                      setTimeout(() => setNoteSaved(false), 2000);
-                    },
-                  },
-                )
-              }
-              multiline
-            />
-            {noteSaved && (
-              <Text style={[type.caption, { color: colors.primary, marginTop: spacing.xs }]}>
-                Saved ✓
-              </Text>
-            )}
-          </View>
-        )}
-
-        {facts.length > 0 && (
-          <View style={styles.card}>
-            {/* instrument strip: whichever facts the skin gave a cluster payload */}
-            {clusterFacts.length > 0 && (
-              <View style={styles.instrumentRow}>
-                {clusterFacts.map((f, i, arr) => (
-                  <View
-                    key={f.label}
-                    style={[styles.instrument, i < arr.length - 1 && styles.instrumentDivider]}
-                  >
-                    <Text style={type.numeral}>{f.cluster.numeral}</Text>
-                    <Text style={type.label}>{f.cluster.unit}</Text>
-                  </View>
-                ))}
-              </View>
-            )}
-            {rowFacts.map((f) => (
-              <View key={f.label} style={styles.factRow}>
-                <Text style={[type.label, { width: 100 }]}>{f.label}</Text>
-                <Text style={type.body}>{f.value}</Text>
-              </View>
-            ))}
-            {showDataFootnote && (
-              <Text style={[type.caption, { fontSize: 10, marginTop: spacing.sm }]}>
-                Some facts are derived from open map and climate data.
-              </Text>
-            )}
-          </View>
-        )}
-
-        <CommunityPulse placeId={place.id} />
-
-        <View style={styles.card}>
-          <Text style={type.body}>{place.description ?? "Description coming soon."}</Text>
-        </View>
-
-        {similar && similar.length > 0 && (
-          <View style={styles.card}>
-            <Text style={type.heading}>Similar {skin.vocab.places}</Text>
-            {similar.map((s) => (
-              <Pressable
-                key={s.id}
-                style={styles.similarRow}
-                onPress={() => router.push(`/place/${s.slug}`)}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={type.body} numberOfLines={1}>{s.name}</Text>
-                  <Text style={type.caption}>
-                    {[s.city, s.region].filter(Boolean).join(", ")}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-              </Pressable>
-            ))}
-          </View>
+              {sections[id]}
+            </View>
+          ) : null,
         )}
       </ScrollView>
       <PostVisitSheet
@@ -440,6 +517,7 @@ export default function PlaceScreen() {
         note={note}
         onClose={() => setPostVisitOpen(false)}
       />
+      <SaveSheet visible={saveOpen} placeId={place.id} placeName={place.name} onClose={() => setSaveOpen(false)} />
     </>
   );
 }
@@ -454,6 +532,7 @@ function CommunityPulse({ placeId }: { placeId: string }) {
   const { data: conditions } = useConditions(placeId);
   const [openCondition, setOpenCondition] = useState<ConditionSummary | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  const requireSignIn = useRequireSignIn();
 
   return (
     <View style={styles.card}>
@@ -482,7 +561,10 @@ function CommunityPulse({ placeId }: { placeId: string }) {
           })}
         </View>
       )}
-      <Pressable style={styles.addToList} onPress={() => setReportOpen(true)}>
+      <Pressable
+        style={styles.addToList}
+        onPress={() => requireSignIn("Sign in to report course conditions.") && setReportOpen(true)}
+      >
         <Ionicons name="megaphone-outline" size={17} color={colors.primary} />
         <Text style={styles.addToListText}>Report condition</Text>
       </Pressable>
@@ -521,6 +603,7 @@ function ConditionDetailSheet({
   //     created_at window, so endorsing never keeps a number on screen.
   // "own" is a real, expected state (your own report put the row here), not
   // an error — the endorse RPC rejects it with own_report.
+  const requireSignIn = useRequireSignIn();
   const [endorseState, setEndorseState] = useState<"idle" | "done" | "own">("idle");
 
   useEffect(() => setEndorseState("idle"), [condition?.kind]);
@@ -528,6 +611,7 @@ function ConditionDetailSheet({
   if (!condition) return null;
 
   const doEndorse = () => {
+    if (!requireSignIn("Sign in to confirm condition reports.")) return;
     Haptics.selectionAsync().catch(() => {});
     endorse.mutate(
       { placeId, reportId: condition.latest_report_id },
@@ -542,6 +626,7 @@ function ConditionDetailSheet({
   };
 
   const doReport = () => {
+    if (!requireSignIn("Sign in to report content.")) return;
     Alert.alert("Report this condition note?", "We review reports within 24 hours.", [
       { text: "Cancel", style: "cancel" },
       {
@@ -685,6 +770,18 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.background, padding: spacing.lg },
   statusRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
+  banner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+    paddingVertical: 6,
+    paddingHorizontal: spacing.sm,
+    borderRadius: 4,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+  },
   statusButton: {
     flex: 1,
     flexDirection: "row",

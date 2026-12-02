@@ -1,17 +1,24 @@
 import React, { useRef, useState } from "react";
-import { Alert, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
-import { getSupabase } from "../../lib/supabase";
+import { Alert, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
+import { getSupabase } from "../lib/supabase";
 import { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRouter } from "expo-router";
-import { useAuth } from "../../providers/auth";
-import { usePurchases } from "../../providers/purchases";
-import { useFriendRequests, useFriends, useMyBlocks, useMyLogs, useMyRank, useProfile } from "../../lib/data";
-import { ShareCard } from "../../ui/ShareCard";
-import { skin } from "../../skin";
-import { colors, spacing, type } from "../../ui/theme";
+import { useAuth } from "../providers/auth";
+import { usePurchases } from "../providers/purchases";
+import { useFriendRequests, useFriends, useMyBlocks, useMyLogs, useMyRank, useProfile } from "../lib/data";
+import { ShareCard } from "../ui/ShareCard";
+import { skin } from "../skin";
+import { colors, spacing, type } from "../ui/theme";
+import { REWARD_RULES } from "@marker/skin-golf";
+import { REWARD_KIND_LABELS, useMyRewards } from "../lib/rewards";
+import { setTeePhotoPromptOptIn, useTeePhotoOptIn } from "../lib/tee-photo-prompt";
 
+/**
+ * Profile and settings (V2, decision 0004): opened from the account button in
+ * every tab header instead of its own tab. Personal golf stats moved to My Golf.
+ */
 export default function ProfileScreen() {
   const router = useRouter();
   const { session, signOut } = useAuth();
@@ -86,21 +93,19 @@ export default function ProfileScreen() {
         <Text style={styles.inviteText}>Invite friends</Text>
       </Pressable>
 
-      <View style={styles.statsCard}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs }}>
-          <Text style={type.heading}>Your stats</Text>
-          {!isPro && <Ionicons name="lock-closed" size={14} color={colors.accent} />}
+      <RewardsCard />
+
+      <TeePhotoNudgeRow />
+
+      <Pressable style={styles.blockedRow} onPress={() => router.push("/paywall")} disabled={isPro}>
+        <View style={{ flex: 1, paddingRight: spacing.sm }}>
+          <Text style={type.body}>Marker Pro</Text>
+          <Text style={type.caption}>
+            {isPro ? "Active — thanks for supporting Marker." : "Trip Planner, unlimited lists, stats and offline maps."}
+          </Text>
         </View>
-        {isPro ? (
-          <StatsByRegion logs={logs ?? []} />
-        ) : (
-          <Pressable onPress={() => router.push("/paywall")}>
-            <Text style={[type.caption, { marginTop: spacing.xs }]}>
-              Breakdowns by state and year — unlock with Pro.
-            </Text>
-          </Pressable>
-        )}
-      </View>
+        {!isPro && <Ionicons name="chevron-forward" size={14} color={colors.textSecondary} />}
+      </Pressable>
 
       {((friends && friends.length > 0) || (friendRequests && friendRequests.length > 0)) && (
         <Pressable style={styles.blockedRow} onPress={() => router.push("/friends")}>
@@ -173,24 +178,71 @@ export default function ProfileScreen() {
   );
 }
 
-function StatsByRegion({ logs }: { logs: import("../../lib/data").MyLog[] }) {
-  const byRegion = new Map<string, number>();
-  for (const l of logs) {
-    if (l.status !== "visited" || !l.place.region) continue;
-    byRegion.set(l.place.region, (byRegion.get(l.place.region) ?? 0) + 1);
-  }
-  const rows = [...byRegion.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
-  if (rows.length === 0) {
-    return <Text style={[type.caption, { marginTop: spacing.xs }]}>Log somewhere to see your breakdown.</Text>;
-  }
+/** Community rewards (my_rewards): points, level, progress to the next level. Hidden until the RPC answers. */
+function RewardsCard() {
+  const { data: r } = useMyRewards();
+  if (!r) return null;
+  const toNext = r.nextLevelAt != null ? Math.max(0, r.nextLevelAt - r.points) : null;
   return (
-    <View style={{ marginTop: spacing.sm, gap: 4 }}>
-      {rows.map(([region, n]) => (
-        <View key={region} style={{ flexDirection: "row", justifyContent: "space-between" }}>
-          <Text style={type.body}>{region}</Text>
-          <Text style={[type.body, { fontWeight: "700", color: colors.primary }]}>{n}</Text>
+    <View style={styles.statsCard}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <Text style={type.heading}>Community points</Text>
+        <Text style={type.label}>
+          Level {r.level} · {r.levelName}
+        </Text>
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "baseline", gap: spacing.xs, marginTop: spacing.sm }}>
+        <Text style={[type.numeral, { fontSize: 30 }]}>{r.points.toLocaleString("en-US")}</Text>
+        <Text style={type.label}>pts</Text>
+      </View>
+      <View style={styles.progressTrack}>
+        <View style={[styles.progressFill, { width: `${Math.round(r.progress * 100)}%` }]} />
+      </View>
+      <Text style={type.caption}>
+        {toNext != null ? `${toNext} pts to Level ${r.level + 1}` : "Top level — thanks for all you share."}
+      </Text>
+      {r.recent.length > 0 && (
+        <View style={{ marginTop: spacing.sm }}>
+          {r.recent.map((e, i) => (
+            <View key={i} style={styles.rewardRow}>
+              <Text style={[type.caption, { flex: 1, color: colors.textPrimary }]}>
+                {REWARD_KIND_LABELS[e.kind] ?? e.kind}
+              </Text>
+              <Text style={type.caption}>+{e.points}</Text>
+            </View>
+          ))}
         </View>
-      ))}
+      )}
+      <Text style={[type.caption, { fontSize: 10, marginTop: spacing.sm }]}>
+        {REWARD_RULES.map((rule) => `${rule.label} +${rule.points}`).join(" · ")}
+      </Text>
+    </View>
+  );
+}
+
+/** Opt-in switch for the foreground tee-photo prompt (see lib/tee-photo-prompt.ts). */
+function TeePhotoNudgeRow() {
+  const optIn = useTeePhotoOptIn();
+  if (optIn === "unknown") return null;
+  return (
+    <View style={[styles.blockedRow, { alignItems: "center" }]}>
+      <View style={{ flex: 1, paddingRight: spacing.sm }}>
+        <Text style={type.body}>Tee photo nudges</Text>
+        <Text style={type.caption}>
+          While the app is open, offer to add a photo when you're on a tee. Never shows distances.
+        </Text>
+      </View>
+      <Switch
+        value={optIn === "on"}
+        onValueChange={(v) =>
+          setTeePhotoPromptOptIn(v).then((state) => {
+            if (v && state !== "on")
+              Alert.alert("Location is off", "Turn on location for Marker in Settings to get tee photo nudges.");
+          })
+        }
+        trackColor={{ false: "#DADAD6", true: colors.accentFill }}
+        thumbColor="#FFF"
+      />
     </View>
   );
 }
@@ -250,6 +302,21 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   signOut: { alignItems: "center", marginTop: spacing.xl },
+  progressTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#E7E7E3",
+    marginTop: spacing.sm,
+    marginBottom: spacing.xs,
+    overflow: "hidden",
+  },
+  progressFill: { height: 6, backgroundColor: colors.accentFill, borderRadius: 3 },
+  rewardRow: {
+    flexDirection: "row",
+    paddingVertical: 3,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.hairline,
+  },
   requestDot: {
     backgroundColor: colors.accentFill,
     borderRadius: 8,
