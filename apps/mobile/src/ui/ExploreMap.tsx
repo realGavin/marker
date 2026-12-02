@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useDeferredValue } from "react";
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import {
   Camera,
@@ -117,7 +117,9 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
     return home;
   }, [home]);
   const mapStyle = useMemo(buildMapStyle, []);
-  const results = useMemo(() => searchAll(query, { tags: skin.pinFilters }), [query]);
+  // Ranking runs over 12.6k courses; defer it so typing never stutters.
+  const deferredQuery = useDeferredValue(query);
+  const results = useMemo(() => searchAll(deferredQuery, { tags: skin.pinFilters }), [deferredQuery]);
   const { data: logs } = useMyLogs();
   // One flat-cost fetch of every rated place (see useRatedPlaces) — never
   // per-viewport, never per-search-keystroke. Slug-keyed, so search rows,

@@ -1,14 +1,12 @@
-import React, { useRef, useState } from "react";
-import { Alert, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
+import React from "react";
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { getSupabase } from "../lib/supabase";
-import { captureRef } from "react-native-view-shot";
-import * as Sharing from "expo-sharing";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRouter } from "expo-router";
 import { useAuth } from "../providers/auth";
 import { usePurchases } from "../providers/purchases";
-import { useFriendRequests, useFriends, useMyBlocks, useMyLogs, useMyRank, useProfile } from "../lib/data";
-import { ShareCard } from "../ui/ShareCard";
+import { useFriendRequests, useFriends, useMyBlocks } from "../lib/data";
+import { PassportCard, RankBadge, usePassport } from "../ui/Passport";
 import { skin } from "../skin";
 import { colors, spacing, type, radii } from "../ui/theme";
 import { REWARD_RULES } from "@marker/skin-golf";
@@ -21,77 +19,27 @@ import { setTeePhotoPromptOptIn, useTeePhotoOptIn } from "../lib/tee-photo-promp
  */
 export default function ProfileScreen() {
   const router = useRouter();
-  const { session, signOut } = useAuth();
+  const { signOut } = useAuth();
   const { isPro } = usePurchases();
-  const { data: logs } = useMyLogs();
-  const { data: profile } = useProfile();
-  const cardRef = useRef<View>(null);
-  const [sharing, setSharing] = useState(false);
 
-  const handle = profile?.handle ?? session?.user.email?.split("@")[0] ?? null;
-  const { data: rank } = useMyRank();
+  const { name, badge, topPercent } = usePassport();
   const { data: blocks } = useMyBlocks();
   const { data: friends } = useFriends();
   const { data: friendRequests } = useFriendRequests();
-  // only wear a badge once there's a collection behind it
-  const badge = rank && rank.visited_count >= 3 ? `TOP ${rank.top_percent}%` : null;
-
-  const share = async () => {
-    if (sharing) return;
-    setSharing(true);
-    try {
-      const uri = await captureRef(cardRef, { format: "png", quality: 1, result: "tmpfile" });
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, { mimeType: "image/png", dialogTitle: "Share your map" });
-      } else {
-        Alert.alert("Sharing unavailable", "Sharing isn't available on this device.");
-      }
-    } catch {
-      Alert.alert("Couldn't share", "Something went wrong creating your card.");
-    } finally {
-      setSharing(false);
-    }
-  };
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ padding: spacing.md, paddingBottom: spacing.xl * 2 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
         <Text style={[type.heading, { flexShrink: 1 }]} numberOfLines={1}>
-          {profile?.display_name ?? (profile?.handle ? `@${profile.handle}` : session?.user.email)}
+          {name}
         </Text>
-        {badge && (
-          <View style={styles.rankBadge}>
-            <Ionicons name="medal" size={12} color="#1A1A18" />
-            <Text style={styles.rankBadgeText}>{badge}</Text>
-          </View>
-        )}
+        {badge && <RankBadge text={badge} />}
       </View>
       <Text style={[type.caption, { marginBottom: spacing.md }]}>
-        {badge
-          ? `You're in the top ${rank?.top_percent}% of collectors — keep going.`
-          : `Your ${skin.vocab.place} map, ready to share.`}
+        {badge ? `You're in the top ${topPercent}% of collectors — keep going.` : `Your ${skin.vocab.place} map, ready to share.`}
       </Text>
 
-      <View ref={cardRef} collapsable={false}>
-        <ShareCard logs={logs ?? []} handle={handle} badge={badge} />
-      </View>
-
-      <Pressable style={[styles.shareButton, sharing && { opacity: 0.6 }]} onPress={share} disabled={sharing}>
-        <Ionicons name="share-outline" size={19} color="#FFF" />
-        <Text style={styles.shareText}>{sharing ? "Preparing…" : "Share my card"}</Text>
-      </Pressable>
-
-      <Pressable
-        style={styles.inviteButton}
-        onPress={() =>
-          Share.share({
-            message: `I'm logging every one of my ${skin.vocab.places} on ${skin.vocab.appName}${handle ? ` — I'm @${handle}` : ""}. Get it and send me your card!`,
-          }).catch(() => {})
-        }
-      >
-        <Ionicons name="person-add-outline" size={18} color={colors.primary} />
-        <Text style={styles.inviteText}>Invite friends</Text>
-      </Pressable>
+      <PassportCard />
 
       <RewardsCard />
 
@@ -255,40 +203,6 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     marginTop: spacing.lg,
   },
-  shareButton: {
-    flexDirection: "row",
-    gap: spacing.xs,
-    marginTop: spacing.md,
-    height: 50,
-    borderRadius: radii.card,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.primary,
-  },
-  shareText: { color: "#FFFFFF", fontSize: 16, fontWeight: "700" },
-  rankBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    backgroundColor: colors.accentFill,
-    borderRadius: radii.control,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-  },
-  rankBadgeText: { fontSize: 11, fontWeight: "800", color: "#1A1A18", letterSpacing: 0.4 },
-  inviteButton: {
-    flexDirection: "row",
-    gap: spacing.xs,
-    marginTop: spacing.sm,
-    height: 46,
-    borderRadius: radii.card,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1.5,
-    borderColor: colors.primary,
-    backgroundColor: colors.surface,
-  },
-  inviteText: { color: colors.primary, fontSize: 15, fontWeight: "700" },
   blockedRow: {
     flexDirection: "row",
     alignItems: "center",

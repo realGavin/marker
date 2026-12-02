@@ -56,7 +56,7 @@ import { bookingLinks, useBookingChannels } from "../../lib/booking";
 import { useRequireSignIn } from "../../providers/auth";
 import { SaveSheet } from "../../ui/SaveSheet";
 import { AddToTripSheet } from "../../ui/AddToTripSheet";
-import { isViewerConfigured } from "../../lib/viewer";
+import { isViewerConfigured, useSceneInfo } from "../../lib/viewer";
 import { useCourseHoles } from "../../lib/holes";
 
 /** Rating stored as 0–20 (half steps); shown as 0–10. */
@@ -104,7 +104,11 @@ export default function PlaceScreen() {
   const [titleInHeader, setTitleInHeader] = useState(false);
   const [tripOpen, setTripOpen] = useState(false);
   const { data: holes } = useCourseHoles(place?.id);
-  const holeCount = holes?.length ?? 0;
+  const { data: scene } = useSceneInfo(place?.slug);
+  // DB hole rows first; else the 3D scene's own holes; an overview-only scene
+  // (no hole lines in OSM) still opens as a whole-course overview + flyover.
+  const holeCount = (holes?.length ?? 0) || (scene?.holes.length ?? 0);
+  const overviewOnly = holeCount === 0 && !!scene;
   const sectionY = useRef<Record<string, number>>({});
   const { data: visitTimes } = useVisitTimes();
   const addVisitTime = useAddVisitTime();
@@ -194,6 +198,7 @@ export default function PlaceScreen() {
   const nextTeeTime = myVisitTimes[0] ? new Date(myVisitTimes[0].at) : null;
   const openHoles = (hole?: number) =>
     router.push(`/course/${encodeURIComponent(place.slug)}/holes${hole ? `?hole=${hole}` : ""}`);
+  const openOverview = () => router.push(`/course/${encodeURIComponent(place.slug)}/holes?mode=overview`);
 
   const confirmVisitTime = async () => {
     try {
@@ -434,7 +439,7 @@ export default function PlaceScreen() {
           if (past !== titleInHeader) setTitleInHeader(past);
         }}
       >
-        <PreviewHero placeId={place.id} slug={place.slug} onWalk={openHoles} />
+        <PreviewHero placeId={place.id} slug={place.slug} onWalk={(h) => (overviewOnly ? openOverview() : openHoles(h))} />
         <Text style={type.title}>{place.name}</Text>
         {location ? <Text style={[type.caption, { marginTop: spacing.xs }]}>{location}</Text> : null}
 
@@ -495,9 +500,20 @@ export default function PlaceScreen() {
               <Text style={styles.primaryButtonText}>Open Course Atlas</Text>
               <Text style={styles.primaryButtonMeta}>{holeCount} holes{isViewerConfigured ? " · 3D" : ""}</Text>
             </Pressable>
+          ) : overviewOnly ? (
+            <>
+              <Text style={[type.caption, { marginTop: spacing.sm }]}>
+                Hole-by-hole maps aren't available for this course yet, but you can explore the whole course in 3D.
+              </Text>
+              <Pressable style={[styles.primaryButton, { marginTop: spacing.md }]} onPress={openOverview}>
+                <Ionicons name="cube-outline" size={18} color="#FFF" />
+                <Text style={styles.primaryButtonText}>Open 3D overview</Text>
+                {scene?.hasTour && <Text style={styles.primaryButtonMeta}>+ course flyover</Text>}
+              </Pressable>
+            </>
           ) : (
             <Text style={[type.caption, { marginTop: spacing.sm }]}>
-              Hole-by-hole maps aren't available for this course yet.
+              Hole-by-hole maps and the 3D view aren't available for this course yet.
             </Text>
           )}
         </View>

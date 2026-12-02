@@ -35,18 +35,19 @@ import {
   viewKey,
   type HoleView,
 } from "../../../lib/holes";
-import { isViewerConfigured, parseViewerMessage, resolveAssetUrl, setViewScript, viewerUrl } from "../../../lib/viewer";
+import { isViewerConfigured, parseViewerMessage, resolveAssetUrl, setViewScript, useSceneInfo, viewerUrl } from "../../../lib/viewer";
 import { useRequireSignIn } from "../../../providers/auth";
 
 const shownRating = (r: number) => (r / 2).toFixed(1);
 
 export default function HolesScreen() {
-  const { slug, hole: holeParam } = useLocalSearchParams<{ slug: string; hole?: string }>();
+  const { slug, hole: holeParam, mode: modeParam } = useLocalSearchParams<{ slug: string; hole?: string; mode?: string }>();
   const router = useRouter();
   const { width } = useWindowDimensions();
   const { data: place } = usePlace(slug ?? "");
   const { data: holes, isPending: holesPending } = useCourseHoles(place?.id);
   const { data: views } = useBestHoleViews(place?.id);
+  const { data: scene, isPending: scenePending } = useSceneInfo(slug);
   const holeIds = useMemo(() => (holes ?? []).map((h) => h.id), [holes]);
   const { data: stats } = useHoleRatingStats(holeIds);
   const { data: myRatings } = useMyHoleRatings(holeIds);
@@ -55,7 +56,9 @@ export default function HolesScreen() {
 
   const initialHole = Math.max(1, Number(holeParam) || 1);
   const [hole, setHole] = useState(initialHole);
-  const [mode, setMode] = useState<ViewMode>("tee_ahead");
+  const [mode, setMode] = useState<ViewMode>(
+    modeParam === "overview" || modeParam === "flyover" ? modeParam : "tee_ahead",
+  );
   const [prefer3D, setPrefer3D] = useState(false);
   const [ready, setReady] = useState(false);
   const [viewerError, setViewerError] = useState<string | null>(null);
@@ -64,9 +67,25 @@ export default function HolesScreen() {
 
   // The URL is fixed for the life of the screen — later changes go through
   // setView messages, never a reload.
-  const [uri] = useState(() => (slug ? viewerUrl(slug, { hole: initialHole, mode: "tee_ahead", chrome: 0 }) : null));
+  const [uri] = useState(() => (slug ? viewerUrl(slug, { hole: initialHole, mode, chrome: 0 }) : null));
 
   const current = holes?.find((h) => h.number === hole) ?? null;
+  // The hole strip: DB holes, else the scene's own holes (no facts/ratings
+  // without DB rows). None at all = an overview-only scene (OSM has no hole
+  // lines): the viewer offers just the whole-course overview and flyover.
+  const strip = (holes ?? []).length
+    ? (holes ?? []).map((h) => ({ key: h.id, number: h.number, par: h.par }))
+    : (scene?.holes ?? []).map((h) => ({ key: `scene-${h.number}`, number: h.number, par: h.par }));
+  const overviewOnly = !holesPending && !scenePending && strip.length === 0 && !!scene;
+  const modes = overviewOnly
+    ? [
+        { key: "overview" as const, label: "Overview" },
+        ...(scene?.hasTour ? [{ key: "flyover" as const, label: "Course flyover" }] : []),
+      ]
+    : VIEW_MODES;
+  useEffect(() => {
+    if (overviewOnly && mode !== "overview" && mode !== "flyover") setMode("overview");
+  }, [overviewOnly, mode]);
 
   const sendView = useCallback(
     (h: number, m: ViewMode) => {
@@ -182,23 +201,25 @@ export default function HolesScreen() {
 
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: spacing.xl * 2 }}>
           {/* ---------------- hole strip */}
-          {holesPending ? (
+          {holesPending || (strip.length === 0 && scenePending && isViewerConfigured) ? (
             <ActivityIndicator style={{ marginTop: spacing.md }} color={colors.primary} />
-          ) : (holes ?? []).length === 0 ? (
-            <Text style={[type.caption, { padding: spacing.md }]}>
-              This course's holes aren't mapped yet. Holes come from OpenStreetMap.
-            </Text>
+          ) : strip.length === 0 ? (
+            overviewOnly ? null : (
+              <Text style={[type.caption, { padding: spacing.md }]}>
+                This course's holes aren't mapped yet. Holes come from OpenStreetMap.
+              </Text>
+            )
           ) : (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.strip}
             >
-              {(holes ?? []).map((h) => {
+              {strip.map((h) => {
                 const on = h.number === hole && mode !== "overview";
                 return (
                   <Pressable
-                    key={h.id}
+                    key={h.key}
                     style={[styles.holeChip, on && styles.holeChipOn]}
                     onPress={() => {
                       setHole(h.number);
@@ -215,7 +236,7 @@ export default function HolesScreen() {
 
           {/* ---------------- modes */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.modes}>
-            {VIEW_MODES.map((m) => {
+            {modes.map((m) => {
               const on = mode === m.key;
               return (
                 <Pressable key={m.key} style={[styles.modeBtn, on && styles.modeBtnOn]} onPress={() => setMode(m.key)}>
@@ -269,8 +290,22 @@ export default function HolesScreen() {
 
             {mode === "overview" && (
               <View style={golfStyles.card}>
-                <SectionHeader title="Overview" />
-                <Text style={type.caption}>Drag to rotate, pinch to zoom. Pick a hole to jump to its tee.</Text>
+                <SectionHeader title="Course overview" />
+                <Text style={type.caption}>
+                  {overviewOnly
+                    ? "Drag to rotate, pinch to zoom. Hole-by-hole data isn't mapped for this course yet, so this is the whole course in 3D, built from open map and elevation data."
+                    : "Drag to rotate, pinch to zoom. Pick a hole to jump to its tee."}
+                </Text>
+              </View>
+            )}
+
+            {mode === "flyover" && overviewOnly && (
+              <View style={golfStyles.card}>
+                <SectionHeader title="Course flyover" />
+                <Text style={type.caption}>
+                  A flight along the course's mapped fairway corridors, about 60 m up. It covers only the parts of the
+                  course that are in OpenStreetMap, and has no hole numbers.
+                </Text>
               </View>
             )}
 

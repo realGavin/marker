@@ -8,6 +8,7 @@ import { CourseCollection } from "../../ui/CourseCollection";
 import { ListsPane } from "../../ui/ListsPane";
 import { GolfStats } from "../../ui/GolfStats";
 import { SignInPrompt } from "../../ui/SignInPrompt";
+import { PassportStrip } from "../../ui/Passport";
 
 type Pane = "visited" | "want" | "lists" | "stats";
 
@@ -42,7 +43,7 @@ export default function MyGolfScreen() {
 
   const footprint: Array<{ n: number; label: string; pane: Pane }> = [
     { n: played.length, label: skin.vocab.visited, pane: "visited" },
-    { n: want.length, label: skin.vocab.wantTo, pane: "want" },
+    { n: want.length, label: "To play", pane: "want" },
     { n: states, label: states === 1 ? "State" : "States", pane: "stats" },
     { n: myLists, label: myLists === 1 ? "List" : "Lists", pane: "lists" },
   ];
@@ -55,6 +56,7 @@ export default function MyGolfScreen() {
 
   return (
     <View style={styles.container}>
+      <PassportStrip />
       <View style={styles.footprint}>
         {footprint.map((f, i) => (
           <Pressable

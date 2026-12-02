@@ -30,7 +30,7 @@ import { useCourseNotices, useCourseSummary, useGreennessTrend, type SummaryAspe
 import { useForecast } from "../lib/weather";
 import { bookingLinks, useBookingChannels } from "../lib/booking";
 import { trackCourseEvent } from "../lib/events";
-import { resolveAssetUrl } from "../lib/viewer";
+import { resolveAssetUrl, useSceneInfo } from "../lib/viewer";
 
 const shortDate = (iso: string) =>
   new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString([], { month: "short", day: "numeric" });
@@ -58,7 +58,8 @@ export function PreviewHero({
   const still =
     views?.[viewKey(null, "overview")] ?? (hole1 ? views?.[viewKey(hole1.id, "tee_ahead")] : undefined) ?? null;
   const stillUrl = resolveAssetUrl(still?.asset_url);
-  const canWalk = (holes?.length ?? 0) > 0;
+  const { data: scene } = useSceneInfo(slug);
+  const canWalk = (holes?.length ?? 0) > 0 || !!scene;
 
   return (
     <View style={{ marginBottom: spacing.md }}>

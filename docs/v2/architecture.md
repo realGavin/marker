@@ -309,9 +309,23 @@ the mobile app (react-native-webview), as the course embed, and by the AI render
   - Map is the V1 map: search, filters, preview card. Filters that match no bundled pin are
     hidden.
 - **Trips** (`(tabs)/trips`): unchanged planner, trip ideas, community trips, your trips.
-- **My Golf** (`(tabs)/my-golf`): footprint header (played, want to play, states, lists) over
+- **My Golf** (`(tabs)/my-golf`): passport strip (name, collector rank badge `TOP n%`, Share →
+  the shareable map card, `ui/Passport`), then the footprint header (played, to play, states, lists) over
   Played / Want to play / Lists / Stats panes. Replaces the My courses and Lists tabs and takes
   the stats card from Profile.
+
+**Search** (`lib/pins.ts`, `rankPlaces` / `searchAll`) runs offline over the bundled pins and is
+shared by Explore (Discover and Map), compare, onboarding, the trip editor and the trip planner.
+- **Word matching:** the query is matched word by word, in any order, across course name, town
+  and state. Partial words, words inside names and squashed words ("pebblebeach") all count.
+- **Location:** a trailing state ("… ca", "… north carolina") and a leading or trailing town
+  ("talega san clemente") are read as location. A named town also matches courses within about
+  30 km of its centre, and a query that is only a place lists the courses in that town first.
+- **Folding and shorthands:** saint/st, mount/mt and fort/ft fold together. The shorthands cc,
+  gc, sf, nyc, slc and lv are understood. Generic words (golf, club, course, the, in, near…) are
+  optional.
+- **Typos:** when the exact pass finds fewer than 8 courses, a typo-tolerant pass runs. Swapped
+  neighbouring letters count as one edit.
 
 Profile and settings are a stack screen (`profile`) behind the account button in every tab
 header. **Guests browse without signing in**: Explore, course pages, holes, compare,
@@ -351,6 +365,13 @@ New/changed screens: course page sections (preview hero, DNA, conditions, summar
 holes list); `course/[slug]/holes` (viewer + hole strip + hole facts + rating + photo button);
 `compare`; `where-to-play`; tee-photo capture; rewards on profile; map filters for style,
 difficulty, price and est. drive time; "make my note public" toggle on the post-round sheet.
+
+**3D availability** (`useSceneInfo` in `lib/viewer.ts`) reads the course's static `scene.json`.
+- **When 3D is offered:** the course page offers the 3D view when the database has hole rows OR
+  the scene exists.
+- **Overview-only scenes** (`holes: []`) open the 3D screen on the whole-course overview. The
+  only modes offered are Overview and, when the scene has a `tour`, Course flyover.
+- **Scene holes without database rows** still fill the hole strip, without facts or ratings.
 
 The view shown for a hole: golfer photo → drone still → AI render (badge **"AI-rendered"**) →
 live 3D. Photos carry "Photo by a golfer".

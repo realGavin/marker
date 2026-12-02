@@ -1,8 +1,10 @@
 /**
  * 3D viewer + static course assets served by the tile worker (architecture §2, §5.1).
- * Everything here is a pure URL builder; nothing is fetched.
+ * URL builders, plus `useSceneInfo`, which reads a course's static scene.json.
  */
 import type { ViewMode } from "@marker/skin-golf";
+import { useQuery } from "@tanstack/react-query";
+import { z } from "zod";
 import { env } from "./env";
 
 /** True when the tile worker origin is configured (no viewer, scenes or hole views without it). */
@@ -89,4 +91,46 @@ export function resolveAssetUrl(url: string | null | undefined): string | null {
   if (/^https?:\/\//i.test(url)) return url;
   if (!isViewerConfigured) return null;
   return `${env.tileBase}/${url.replace(/^\/+/, "")}`;
+}
+
+// ---------------------------------------------------------------- scene availability
+
+/**
+ * What the course's 3D scene holds, read from its static `scene.json`
+ * (architecture §3), so the app can offer the 3D view even when the
+ * database has no hole rows: overview-only scenes (`holes: []`, OSM has no
+ * hole lines) still give a full-course overview and, with `tour`, a course
+ * flyover. null = no scene for this course (or no tile server configured).
+ */
+export interface SceneInfo {
+  holes: { number: number; par: number | null }[];
+  /** True when the scene carries a course-flyover route (overview-only scenes). */
+  hasTour: boolean;
+}
+
+const sceneSchema = z.object({
+  holes: z.array(z.object({ number: z.number(), par: z.number().nullable().optional() })).default([]),
+  tour: z.array(z.unknown()).optional(),
+});
+
+export function useSceneInfo(slug: string | undefined) {
+  return useQuery({
+    queryKey: ["scene-info", slug],
+    enabled: !!slug && isViewerConfigured,
+    staleTime: 6 * 3600_000, // static ETL output on R2
+    queryFn: async (): Promise<SceneInfo | null> => {
+      try {
+        const res = await fetch(sceneUrl(slug!)!);
+        if (!res.ok) return null;
+        const parsed = sceneSchema.safeParse(await res.json());
+        if (!parsed.success) return null;
+        return {
+          holes: parsed.data.holes.map((h) => ({ number: h.number, par: h.par ?? null })),
+          hasTour: (parsed.data.tour?.length ?? 0) > 0,
+        };
+      } catch {
+        return null;
+      }
+    },
+  });
 }

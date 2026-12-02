@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState, useDeferredValue } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -97,7 +97,9 @@ function seeded(salt: string) {
 export function Discover({ onShowOnMap }: { onShowOnMap: (f: FocusRequest) => void }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
-  const results = useMemo(() => searchAll(query, { tags: skin.pinFilters }), [query]);
+  // Ranking runs over 12.6k courses; defer it so typing never stutters.
+  const deferredQuery = useDeferredValue(query);
+  const results = useMemo(() => searchAll(deferredQuery, { tags: skin.pinFilters }), [deferredQuery]);
   const { data: profile } = useProfile();
   const { data: lists } = useLists();
   const { data: rated } = useRatedPlaces();
