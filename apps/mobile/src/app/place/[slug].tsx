@@ -214,9 +214,11 @@ export default function PlaceScreen() {
   );
   // Already sorted ascending by useVisitTimes: the first is the next one.
   const nextTeeTime = myVisitTimes[0] ? new Date(myVisitTimes[0].at) : null;
+  // Object form so the typed router checks the route; expo-router encodes params.
   const openHoles = (hole?: number) =>
-    router.push(`/course/${encodeURIComponent(place.slug)}/holes${hole ? `?hole=${hole}` : ""}`);
-  const openOverview = () => router.push(`/course/${encodeURIComponent(place.slug)}/holes?mode=overview`);
+    router.push({ pathname: "/course/[slug]/holes", params: { slug: place.slug, ...(hole ? { hole: String(hole) } : {}) } });
+  const openOverview = () =>
+    router.push({ pathname: "/course/[slug]/holes", params: { slug: place.slug, mode: "overview" } });
 
   const confirmVisitTime = async () => {
     try {
