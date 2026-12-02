@@ -3,7 +3,7 @@ import { Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { colors, spacing, type, radii } from "./theme";
-import { FREE_LIST_LIMIT, useCreateList, useDeleteList, useListItems, useLists, useMyLogs, useRenameList } from "../lib/data";
+import { FREE_LIST_LIMIT, isListLimitError, useCreateList, useDeleteList, useListItems, useLists, useMyLogs, useRenameList } from "../lib/data";
 import { usePurchases } from "../providers/purchases";
 
 
@@ -47,7 +47,8 @@ export function ListsPane() {
   const { isPro } = usePurchases();
 
   const onCreate = () => {
-    if (creating) return;
+    if (creating || !lists) return; // wait for lists, or the free-limit check would pass on 0
+
     if (!isPro && mine.length >= FREE_LIST_LIMIT) {
       router.push("/paywall");
       return;
@@ -55,7 +56,11 @@ export function ListsPane() {
     Alert.prompt("New list", "Name your list", (title) => {
       if (title?.trim()) {
         setCreating(true);
-        createList.mutate(title.trim(), { onSettled: () => setCreating(false) });
+        createList.mutate(title.trim(), {
+          onSettled: () => setCreating(false),
+          onError: (e) =>
+            isListLimitError(e) ? router.push("/paywall") : Alert.alert("Couldn't create list", "Please try again."),
+        });
       }
     });
   };

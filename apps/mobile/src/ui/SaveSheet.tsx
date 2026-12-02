@@ -7,6 +7,7 @@ import { skin } from "../skin";
 import { colors, spacing, type, radii } from "./theme";
 import {
   FREE_LIST_LIMIT,
+  isListLimitError,
   useAddToList,
   useCreateList,
   useDeleteLog,
@@ -44,7 +45,7 @@ export function SaveSheet({
 }) {
   const router = useRouter();
   const { isPro } = usePurchases();
-  const { data: logs, isPending: logsPending } = useMyLogs();
+  const { data: logs, isFetching: logsFetching, refetch: refetchLogs } = useMyLogs();
   const { data: lists } = useLists();
   const { data: inLists } = usePlaceListIds(visible ? placeId : undefined);
   const upsert = useUpsertLog();
@@ -58,18 +59,27 @@ export function SaveSheet({
   const myLists = (lists ?? []).filter((l) => l.owner_id !== null);
   const listSet = new Set(inLists ?? []);
 
-  // Save into "Want to play" the moment the sheet opens on an unsaved course —
-  // once per opening, and only after the golfer's log has loaded (so a played
-  // course is never overwritten).
+  // Save into "Want to play" the moment the sheet opens on a course that isn't
+  // saved anywhere yet — once per opening. Waits for a FRESH log read (the
+  // cached one may predate a Played log from another device, and a "want"
+  // upsert would wipe its rating) and for the course's list memberships (a
+  // course kept only in a list must not be pushed back into Want to play).
   const autoSaved = useRef(false);
+  const refetched = useRef(false);
   useEffect(() => {
     if (!visible) {
       autoSaved.current = false;
+      refetched.current = false;
       return;
     }
-    if (autoSaved.current || logsPending || !logs) return;
+    if (!refetched.current) {
+      refetched.current = true;
+      refetchLogs();
+      return;
+    }
+    if (autoSaved.current || logsFetching || !logs || inLists === undefined) return;
     autoSaved.current = true;
-    if (!myLog) {
+    if (!myLog && inLists.length === 0) {
       upsert.mutate(
         { placeId, status: "want" },
         { onSuccess: () => trackCourseEvent(placeId, "save") },
@@ -77,7 +87,7 @@ export function SaveSheet({
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, logsPending, logs]);
+  }, [visible, logsFetching, logs, inLists]);
 
   const toggleWant = () => {
     if (status === "visited") return;
@@ -104,8 +114,11 @@ export function SaveSheet({
         const listId = await createList.mutateAsync(title.trim());
         addToList.mutate({ listId, placeId });
         Haptics.selectionAsync().catch(() => {});
-      } catch {
-        Alert.alert("Couldn't create list", "Please try again.");
+      } catch (e) {
+        if (isListLimitError(e)) {
+          onClose();
+          router.push("/paywall");
+        } else Alert.alert("Couldn't create list", "Please try again.");
       }
     });
   };

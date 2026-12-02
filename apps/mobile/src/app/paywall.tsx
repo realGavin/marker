@@ -7,16 +7,18 @@ import { skin } from "../skin";
 import { usePurchases } from "../providers/purchases";
 import { colors, spacing, type, radii } from "../ui/theme";
 
+// Only what Pro actually unlocks today (App Store review checks this).
 const PERKS: Array<{ icon: string; text: string }> = [
+  { icon: "trail-sign-outline", text: "Trip Planner: real itineraries from real courses, built for you" },
   { icon: "list", text: "Unlimited personal lists" },
-  { icon: "stats-chart", text: "Your stats, by state and year" },
-  { icon: "airplane", text: "Trip Planner: real itineraries, built for you" },
-  { icon: "cloud-offline", text: "Offline maps for your trips" },
+  { icon: "stats-chart", text: "Your stats: courses played by state" },
 ];
+
+const ENTITLEMENT = "pro";
 
 export default function PaywallScreen() {
   const router = useRouter();
-  const { refresh } = usePurchases();
+  const { refresh, isPro } = usePurchases();
   const [packages, setPackages] = useState<PurchasesPackage[] | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -44,15 +46,25 @@ export default function PaywallScreen() {
   const restore = async () => {
     setBusy(true);
     try {
-      await Purchases.restorePurchases();
+      const info = await Purchases.restorePurchases();
       await refresh();
-      router.back();
+      if (info.entitlements.active[ENTITLEMENT]) {
+        Alert.alert("Pro restored", "Welcome back.");
+        router.back();
+      } else {
+        Alert.alert("Nothing to restore", "No previous Pro purchase was found for this Apple ID.");
+      }
     } catch {
-      Alert.alert("Nothing to restore", "No previous purchase was found.");
+      Alert.alert("Couldn't restore", "Check your connection and try again.");
     } finally {
       setBusy(false);
     }
   };
+
+  // Real saving from the store's own prices, not a hard-coded figure.
+  const monthly = packages?.find((p) => p.packageType === "MONTHLY")?.product.price;
+  const annual = packages?.find((p) => p.packageType === "ANNUAL")?.product.price;
+  const savePct = monthly && annual ? Math.round((1 - annual / (monthly * 12)) * 100) : 0;
 
   return (
     <>
@@ -76,8 +88,17 @@ export default function PaywallScreen() {
           </View>
         ))}
 
+        {isPro && (
+          <View style={styles.proNote}>
+            <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
+            <Text style={[type.body, { flex: 1 }]}>
+              You're Pro. If the Trip Planner still asks you to upgrade, give it a minute to sync and try again.
+            </Text>
+          </View>
+        )}
+
         <View style={{ marginTop: spacing.xl, gap: spacing.sm }}>
-          {packages === null ? (
+          {isPro ? null : packages === null ? (
             <ActivityIndicator color={colors.primary} />
           ) : packages.length === 0 ? (
             <Text style={[type.caption, { textAlign: "center" }]}>
@@ -95,9 +116,9 @@ export default function PaywallScreen() {
                   <Text style={[styles.planTitle, pkg.packageType === "ANNUAL" && { color: "#FFF" }]}>
                     {pkg.packageType === "ANNUAL" ? "Annual" : pkg.packageType === "MONTHLY" ? "Monthly" : pkg.product.title}
                   </Text>
-                  {pkg.packageType === "ANNUAL" && (
+                  {pkg.packageType === "ANNUAL" && savePct > 0 && (
                     <View style={styles.saveBadge}>
-                      <Text style={styles.saveBadgeText}>SAVE 44%</Text>
+                      <Text style={styles.saveBadgeText}>SAVE {savePct}%</Text>
                     </View>
                   )}
                 </View>
@@ -132,6 +153,15 @@ export default function PaywallScreen() {
 }
 
 const styles = StyleSheet.create({
+  proNote: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    marginTop: spacing.lg,
+    padding: spacing.md,
+    borderRadius: radii.card,
+    backgroundColor: colors.surface,
+  },
   container: { flex: 1, backgroundColor: colors.background },
   close: { position: "absolute", top: spacing.md, right: spacing.md, zIndex: 1 },
   perkRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.sm },

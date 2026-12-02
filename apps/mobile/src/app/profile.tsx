@@ -1,11 +1,11 @@
-import React from "react";
+import React, { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { getSupabase } from "../lib/supabase";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRouter } from "expo-router";
 import { useAuth } from "../providers/auth";
 import { usePurchases } from "../providers/purchases";
-import { useFriendRequests, useFriends, useMyBlocks } from "../lib/data";
+import { useFriendRequests, useFriends, useMyBlocks, useProfile, useUpdateProfile } from "../lib/data";
 import { PassportCard, RankBadge, usePassport } from "../ui/Passport";
 import { skin } from "../skin";
 import { colors, spacing, type, radii } from "../ui/theme";
@@ -20,7 +20,8 @@ import { setTeePhotoPromptOptIn, useTeePhotoOptIn } from "../lib/tee-photo-promp
 export default function ProfileScreen() {
   const router = useRouter();
   const { signOut } = useAuth();
-  const { isPro } = usePurchases();
+  const { isPro, logOut } = usePurchases();
+  const [deleting, setDeleting] = useState(false);
 
   const { name, badge, topPercent } = usePassport();
   const { data: blocks } = useMyBlocks();
@@ -31,7 +32,7 @@ export default function ProfileScreen() {
     <ScrollView style={styles.container} contentContainerStyle={{ padding: spacing.md, paddingBottom: spacing.xl * 2 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
         <Text style={[type.heading, { flexShrink: 1 }]} numberOfLines={1}>
-          {name}
+          {name ?? "Your profile"}
         </Text>
         {badge && <RankBadge text={badge} />}
       </View>
@@ -41,6 +42,8 @@ export default function ProfileScreen() {
 
       <PassportCard />
 
+      <EditProfileRows />
+
       <RewardsCard />
 
       <TeePhotoNudgeRow />
@@ -49,16 +52,17 @@ export default function ProfileScreen() {
         <View style={{ flex: 1, paddingRight: spacing.sm }}>
           <Text style={type.body}>Marker Pro</Text>
           <Text style={type.caption}>
-            {isPro ? "Active — thanks for supporting Marker." : "Trip Planner, unlimited lists, stats and offline maps."}
+            {isPro ? "Active — thanks for supporting Marker." : "Trip Planner, unlimited lists and stats by state."}
           </Text>
         </View>
         {!isPro && <Ionicons name="chevron-forward" size={14} color={colors.textSecondary} />}
       </Pressable>
 
-      {((friends && friends.length > 0) || (friendRequests && friendRequests.length > 0)) && (
+      {/* Always shown: it's also the only way to add a first friend. */}
+      {(
         <Pressable style={styles.blockedRow} onPress={() => router.push("/friends")}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs }}>
-            <Text style={type.caption}>Friends</Text>
+            <Text style={type.caption}>{friends && friends.length > 0 ? "Friends" : "Add friends"}</Text>
             {friendRequests && friendRequests.length > 0 && (
               <View style={styles.requestDot}>
                 <Text style={styles.requestDotText}>{friendRequests.length}</Text>
@@ -95,11 +99,13 @@ export default function ProfileScreen() {
       </Pressable>
 
       <Pressable
-        style={{ alignItems: "center", marginTop: spacing.md }}
+        style={{ alignItems: "center", marginTop: spacing.md, opacity: deleting ? 0.5 : 1 }}
+        disabled={deleting}
         onPress={() =>
           Alert.alert(
             "Delete account?",
-            "This permanently deletes your account, logs, lists, and trips. It cannot be undone.",
+            "This permanently deletes your account, logs, lists, and trips. It cannot be undone." +
+              (isPro ? "\n\nYour Pro subscription is billed by Apple: cancel it in Settings → Apple ID → Subscriptions, or it keeps renewing." : ""),
             [
               { text: "Cancel", style: "cancel" },
               {
@@ -107,22 +113,75 @@ export default function ProfileScreen() {
                 style: "destructive",
                 onPress: async () => {
                   const supabase = getSupabase();
-                  if (!supabase) {
+                  if (!supabase || deleting) return;
+                  setDeleting(true);
+                  const { error } = await supabase.functions.invoke("delete-account");
+                  if (error) {
+                    setDeleting(false);
                     Alert.alert("Couldn't delete", "Please try again or contact support.");
                     return;
                   }
-                  const { error } = await supabase.functions.invoke("delete-account");
-                  if (error) Alert.alert("Couldn't delete", "Please try again or contact support.");
-                  else signOut();
+                  await logOut();
+                  await signOut();
                 },
               },
             ],
           )
         }
       >
-        <Text style={[type.caption, { color: "#B4552D" }]}>Delete account</Text>
+        <Text style={[type.caption, { color: "#B4552D" }]}>{deleting ? "Deleting…" : "Delete account"}</Text>
       </Pressable>
     </ScrollView>
+  );
+}
+
+/** Change display name and handle after onboarding (iOS prompt; the app ships on iOS). */
+function EditProfileRows() {
+  const { data: profile } = useProfile();
+  const update = useUpdateProfile();
+  const save = (patch: { handle?: string; display_name?: string | null }) =>
+    update.mutate(patch, {
+      onError: (e) => {
+        const code = (e as { code?: string } | null)?.code;
+        Alert.alert(code === "23505" ? "That handle is taken" : "Couldn't save", code === "23505" ? "Try another one." : "Check your connection and try again.");
+      },
+    });
+  return (
+    <View style={styles.editCard}>
+      <Pressable
+        style={styles.editRow}
+        onPress={() =>
+          Alert.prompt("Display name", "Shown on your profile.", (v) => save({ display_name: v.trim() || null }), "plain-text", profile?.display_name ?? "")
+        }
+      >
+        <Text style={type.caption}>Name</Text>
+        <Text style={[type.body, { flex: 1, textAlign: "right" }]} numberOfLines={1}>{profile?.display_name ?? "Add"}</Text>
+        <Ionicons name="chevron-forward" size={14} color={colors.textSecondary} />
+      </Pressable>
+      <Pressable
+        style={[styles.editRow, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.hairline }]}
+        onPress={() =>
+          Alert.prompt(
+            "Handle",
+            "3–24 letters, numbers or underscores. It signs your share card.",
+            (v) => {
+              const h = v.trim().toLowerCase().replace(/^@/, "");
+              if (!/^[a-z0-9_]{3,24}$/.test(h)) {
+                Alert.alert("Not a valid handle", "Use 3–24 letters, numbers or underscores.");
+                return;
+              }
+              if (h !== profile?.handle) save({ handle: h });
+            },
+            "plain-text",
+            profile?.handle ?? "",
+          )
+        }
+      >
+        <Text style={type.caption}>Handle</Text>
+        <Text style={[type.body, { flex: 1, textAlign: "right" }]} numberOfLines={1}>{profile?.handle ? `@${profile.handle}` : "Add"}</Text>
+        <Ionicons name="chevron-forward" size={14} color={colors.textSecondary} />
+      </Pressable>
+    </View>
   );
 }
 
@@ -196,6 +255,8 @@ function TeePhotoNudgeRow() {
 }
 
 const styles = StyleSheet.create({
+  editCard: { backgroundColor: colors.surface, borderRadius: radii.card, marginTop: spacing.lg, paddingHorizontal: spacing.md },
+  editRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: 12 },
   container: { flex: 1, backgroundColor: colors.background },
   statsCard: {
     backgroundColor: colors.surface,

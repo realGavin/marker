@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -27,6 +27,10 @@ export function AddToTripSheet({
   const updateTrip = useUpdateTrip();
   const createTrip = useCreateTrip();
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Synchronous guard: two quick taps used to create two trips.
+  const busyRef = useRef(false);
+  // AI-planned trips have no title; Trips shows their region, so do the same.
+  const tripName = (t: TripPlan) => t.title ?? t.request?.region ?? "Untitled trip";
 
   const stop: TripStop = { id: place.id, slug: place.slug, name: place.name, city: place.city, region: place.region };
   const has = (t: TripPlan) => t.itinerary.days.some((d) => d.places.some((p) => p.slug === place.slug));
@@ -41,22 +45,30 @@ export function AddToTripSheet({
   };
 
   const addTo = async (t: TripPlan) => {
-    if (has(t)) return;
+    if (has(t) || busyRef.current) return;
+    busyRef.current = true;
     setBusyId(t.id);
     try {
-      const days = t.itinerary.days.length
-        ? t.itinerary.days.map((d, i, arr) => (i === arr.length - 1 ? { ...d, places: [...d.places, stop] } : d))
-        : [{ day: 1, note: "", places: [stop] }];
+      // Last day, unless it's full (the server keeps 8 stops a day): then a new day.
+      const last = t.itinerary.days[t.itinerary.days.length - 1];
+      const days = !last
+        ? [{ day: 1, note: "", places: [stop] }]
+        : last.places.length >= 8
+          ? [...t.itinerary.days, { day: t.itinerary.days.length + 1, note: "", places: [stop] }]
+          : t.itinerary.days.map((d, i, arr) => (i === arr.length - 1 ? { ...d, places: [...d.places, stop] } : d));
       await updateTrip.mutateAsync({ tripId: t.id, patch: { itinerary: { ...t.itinerary, days } } });
-      done(t.title ?? "your trip");
+      done(tripName(t));
     } catch {
       Alert.alert("Couldn't add", "Please try again.");
     } finally {
+      busyRef.current = false;
       setBusyId(null);
     }
   };
 
   const startNew = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusyId("new");
     const title = `${place.name} trip`;
     try {
@@ -65,6 +77,7 @@ export function AddToTripSheet({
     } catch {
       Alert.alert("Couldn't create the trip", "Please try again.");
     } finally {
+      busyRef.current = false;
       setBusyId(null);
     }
   };
@@ -88,7 +101,7 @@ export function AddToTripSheet({
                 <Ionicons name={already ? "checkmark-circle" : "trail-sign-outline"} size={20} color={colors.primary} />
                 <View style={{ flex: 1 }}>
                   <Text style={type.body} numberOfLines={1}>
-                    {t.title ?? "Untitled trip"}
+                    {tripName(t)}
                   </Text>
                   <Text style={type.caption}>
                     {already ? "Already on this trip" : `${t.itinerary.days.length} days · ${stops} ${skin.vocab.places}`}

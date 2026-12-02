@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { useRouter } from "expo-router";
+import { usePathname, useRouter } from "expo-router";
 import { getSupabase } from "../lib/supabase";
+import { cancelAllVisitReminders } from "../lib/reminders";
 
 interface AuthState {
   session: Session | null;
@@ -36,6 +37,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signOut = async () => {
+    await cancelAllVisitReminders();
     await getSupabase()?.auth.signOut();
   };
 
@@ -59,9 +61,23 @@ export const useAuth = () => useContext(AuthContext);
 export function useRequireSignIn() {
   const { session } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
   return (why?: string): boolean => {
     if (session) return true;
+    returnTo = pathname;
     router.push({ pathname: "/sign-in", params: why ? { why } : {} });
     return false;
   };
+}
+
+/**
+ * Where a sign-in started. Existing accounts never need it (the sheet closes
+ * back over the same screen), but a NEW account detours through onboarding,
+ * which replaces the whole stack — the root gate sends them back here after.
+ */
+let returnTo: string | null = null;
+export function takeReturnTo(): string | null {
+  const r = returnTo;
+  returnTo = null;
+  return r;
 }

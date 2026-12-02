@@ -12,8 +12,8 @@ export default function ListScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { session } = useAuth();
-  const { data: lists } = useLists();
-  const { data: items, isPending } = useListItems(id ?? "");
+  const { data: lists, isPending: listsPending } = useLists();
+  const { data: items, isPending, isError, refetch } = useListItems(id ?? "");
   const { data: logs } = useMyLogs();
   const removeFromList = useRemoveFromList();
   const [comparing, setComparing] = React.useState(false);
@@ -46,10 +46,33 @@ export default function ListScreen() {
       },
     ]);
 
-  if (isPending) {
+  if (isPending || listsPending) {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
+
+  // Deleted, private, mistyped id, or the fetch failed: say so, with a way on.
+  if (!list || isError) {
+    return (
+      <View style={[styles.center, { padding: spacing.lg }]}>
+        <Stack.Screen options={{ title: "" }} />
+        <Ionicons name="list-outline" size={32} color={colors.textSecondary} />
+        <Text style={[type.heading, { marginTop: spacing.sm, textAlign: "center" }]}>
+          {isError ? "Couldn't load this list" : "List not found"}
+        </Text>
+        <Text style={[type.caption, { marginTop: spacing.xs, textAlign: "center" }]}>
+          {isError ? "Check your connection and try again." : "It may have been deleted, or it isn't shared with you."}
+        </Text>
+        <Pressable
+          onPress={() => (isError ? refetch() : router.canGoBack() ? router.back() : router.replace("/my-golf"))}
+          style={{ marginTop: spacing.md }}
+          hitSlop={8}
+        >
+          <Text style={{ color: colors.primary, fontSize: 15, fontWeight: "600" }}>{isError ? "Try again" : "Go back"}</Text>
+        </Pressable>
       </View>
     );
   }

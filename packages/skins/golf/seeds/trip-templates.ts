@@ -19,7 +19,7 @@ export const tripTemplates: TripTemplate[] = [
   {
     slug: "monterey-weekend",
     title: "Monterey Peninsula Weekend",
-    description: "Pebble, Spyglass, and the coast road — the classic California splurge.",
+    description: "Pebble, Spyglass, and the coast road — the classic California golf weekend.",
     days: 3,
     placeSlugs: [
       "pebble-beach-golf-course-ca",

@@ -94,6 +94,7 @@ export function TripConversation({
         // Same paywall trips.tsx routes to on a blocked create — a free-tier
         // user spending their one refinement is the same "you're out, here's
         // the upsell" moment, not an error to apologize for.
+        setErrorText("Free accounts get one AI refinement. Marker Pro lets you keep tuning trips.");
         router.push("/paywall");
       } else if (code === "conflict") {
         // The turn is claimed before the model call, so a 409 here means

@@ -270,6 +270,28 @@ service role (ETL) unless a policy below says otherwise. Helpers live in schema 
   not_uploaded, duplicate_photo, too_many_photos, invalid_location, immutable_column,
   body_too_long`.
 
+### 4.11 Server-side hardening (2026-12-02, migrations `20261202*`)
+- **Free list limit is enforced by the database.** BEFORE INSERT trigger `lists_free_limit`: an
+  owner who is not Pro (`entitlements.tier = 'pro'` and not expired) and already owns ≥ 3 lists
+  gets SQLSTATE `P0001`, message exactly **`list_limit`** (hint `upgrade_required`; PostgREST
+  HTTP 400). Curated lists (`owner_id is null`) and service-role writes are exempt. Not
+  retroactive on downgrade.
+- **Trip Planner caps are claimed atomically.** Service-role-only RPC
+  `claim_plan_turn(p_user, p_kind, p_since, p_cap, p_trip) returns uuid | null` counts and inserts
+  the `plan_turns` receipt under a per-user advisory lock; `null` = at the cap, nothing written.
+  plan-trip uses it for every capped turn. The free tier's one refinement is now **per account,
+  lifetime** (not per trip). Response vocabulary unchanged: free over cap → `402
+  upgrade_required`; Pro → `429 monthly_limit` (plans) / `429 refinement_limit` (refines).
+- **Client-written itineraries are re-grounded.** Every non-service INSERT/UPDATE of
+  `trip_plans` (owner, member, and `adopt_trip`/`publish_trip` on a user's behalf) rewrites
+  `itinerary` via `public.sanitize_itinerary`: only `{summary, days}`; ≤ 14 days of
+  `{day, note, seasonNote?, places}`; ≤ 8 stops/day; a stop survives only if `id` is a real
+  `places` row, and `slug/name/city/region` are overwritten from it; optional `why` (≤ 280) and
+  `nextHopKm` (number, 0–20000); text is stripped of control/markup and capped (note 500,
+  seasonNote 500, summary 1000). The client should re-read the row after saving rather than
+  trusting what it sent.
+- **`published_trips.my_vote boolean`** — whether the caller has voted on that trip.
+
 ## 5. Front ends
 
 ### 5.1 3D viewer (`packages/viewer`)

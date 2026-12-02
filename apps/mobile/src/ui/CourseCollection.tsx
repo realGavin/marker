@@ -99,6 +99,11 @@ export function CourseCollection({ tab }: { tab: "visited" | "want" }) {
                 ? `Mark a ${skin.vocab.place} as played from its page or the map.`
                 : `Tap Save on any ${skin.vocab.place} in Explore.`}
             </Text>
+            {!isPending && (
+              <Pressable style={styles.emptyCta} onPress={() => router.navigate("/")}>
+                <Text style={styles.emptyCtaText}>Explore courses</Text>
+              </Pressable>
+            )}
           </View>
         }
       />
@@ -126,5 +131,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   rating: { flexDirection: "row", alignItems: "center", gap: 4 },
+  emptyCta: { marginTop: spacing.md, paddingHorizontal: spacing.lg, height: 44, borderRadius: radii.control, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
+  emptyCtaText: { color: "#FFF", fontSize: 15, fontWeight: "700" },
   empty: { alignItems: "center", marginTop: spacing.xl * 2, paddingHorizontal: spacing.lg },
 });

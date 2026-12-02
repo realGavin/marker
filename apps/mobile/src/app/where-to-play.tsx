@@ -7,7 +7,7 @@
  * mode button).
  */
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { Stack, useRouter } from "expo-router";
 import * as Location from "expo-location";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -31,7 +31,8 @@ import {
   type GolferPreferences,
   type RankedCourse,
 } from "../lib/decide";
-import { useDeleteLog, useMyLogs, useUpsertLog } from "../lib/data";
+import { useDeleteLog, useMyLogs, useProfile, useUpsertLog } from "../lib/data";
+import { regionCentre, stateName } from "../lib/pins";
 import { trackCourseEvent } from "../lib/events";
 import { useAuth, useRequireSignIn } from "../providers/auth";
 import { skin } from "../skin";
@@ -54,6 +55,9 @@ export default function WhereToPlayScreen() {
   const [seeded, setSeeded] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(true);
   const [locError, setLocError] = useState<string | null>(null);
+  const [locDenied, setLocDenied] = useState(false);
+  const [fromState, setFromState] = useState<string | null>(null);
+  const { data: profile } = useProfile();
   const [locating, setLocating] = useState(false);
   const [compare, setCompare] = useState<string[]>([]);
 
@@ -82,9 +86,20 @@ export default function WhereToPlayScreen() {
       if (session && (!saved?.saved || !samePrefs(prefs, saved))) savePrefs.mutate(prefs);
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
+        setLocDenied(true);
+        // Not a dead end: rank from the home state's centre when we know it.
+        const home = profile?.home_region ? regionCentre(profile.home_region) : null;
+        if (home && profile?.home_region) {
+          setFromState(profile.home_region);
+          setPrefsOpen(false);
+          rank.mutate({ lat: home.lat, lng: home.lng, prefs });
+          return;
+        }
         setLocError("Location is off. Turn it on in Settings so we can find courses within your drive.");
         return;
       }
+      setLocDenied(false);
+      setFromState(null);
       const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       setPrefsOpen(false);
       rank.mutate({ lat: loc.coords.latitude, lng: loc.coords.longitude, prefs });
@@ -186,6 +201,16 @@ export default function WhereToPlayScreen() {
         </View>
 
         {locError && <Text style={[type.caption, { color: "#B4552D", marginTop: spacing.sm }]}>{locError}</Text>}
+        {fromState && (
+          <Text style={[type.caption, { marginTop: spacing.sm }]}>
+            Location is off, so drive times are estimated from the middle of {stateName(fromState)}.
+          </Text>
+        )}
+        {locDenied && (
+          <Pressable onPress={() => Linking.openSettings()} hitSlop={8} style={{ marginTop: spacing.xs }}>
+            <Text style={{ color: colors.primary, fontSize: 14, fontWeight: "600" }}>Open Settings to turn on location</Text>
+          </Pressable>
+        )}
         {rank.isError && (
           <Text style={[type.caption, { color: "#B4552D", marginTop: spacing.sm }]}>
             Couldn't rank courses right now. Please try again.

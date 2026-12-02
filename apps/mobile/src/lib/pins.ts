@@ -131,6 +131,13 @@ const CODE_TO_STATE_NAME: Record<string, string> = Object.fromEntries(
   US_STATE_LIST.map(([name, code]) => [code, name]),
 );
 
+/** Centre of a state's courses (average of its pins), for "start from my home state". */
+export function regionCentre(code: string): { lat: number; lng: number } | null {
+  let n = 0, lat = 0, lng = 0;
+  for (const p of pins) if (p.region === code) { n++; lat += p.lat; lng += p.lng; }
+  return n ? { lat: lat / n, lng: lng / n } : null;
+}
+
 /** "CA" -> "California" (falls back to the code). */
 export const stateName = (code: string): string => CODE_TO_STATE_NAME[code] ?? code;
 

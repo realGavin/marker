@@ -9,7 +9,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -29,6 +29,8 @@ import {
   useCreateTrip,
   useDeleteTrip,
   useInviteFriendToTrip,
+  useLeaveTrip,
+  useRotateInviteCode,
   useJoinTrip,
   useJoinVisitTime,
   useMyLogs,
@@ -121,7 +123,24 @@ export default function TripsScreen() {
   const { session } = useAuth();
   const requireSignIn = useRequireSignIn();
   const scrollRef = useRef<ScrollView>(null);
+  // Discover links straight to one trip idea (?template=slug): open it and
+  // scroll to it once its card has been laid out.
+  const { template: templateParam } = useLocalSearchParams<{ template?: string }>();
+  const templateY = useRef<Record<string, number>>({});
+  const [focusTemplate, setFocusTemplate] = useState<string | null>(null);
+  useEffect(() => {
+    if (!templateParam) return;
+    setFocusTemplate(templateParam);
+    const t = setTimeout(() => {
+      const y = templateY.current[templateParam];
+      if (y != null) scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+      router.setParams({ template: undefined });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [templateParam]);
   const { data: savedPlans } = useTripPlans();
+  // The plan just built was deleted (here or by another device): drop its
+  // result card, or refining it would hit a trip that no longer exists.
   const planTrip = usePlanTrip();
   const joinTrip = useJoinTrip();
   const { data: visitTimes } = useVisitTimes();
@@ -217,6 +236,12 @@ export default function TripsScreen() {
   const [result, setResult] = useState<TripItinerary | null>(null);
   const [resultTitle, setResultTitle] = useState<string | undefined>(undefined);
   const [tripId, setTripId] = useState<string | null>(null);
+  useEffect(() => {
+    if (tripId && savedPlans && !savedPlans.some((t) => t.id === tripId)) {
+      setTripId(null);
+      setResult(null);
+    }
+  }, [savedPlans, tripId]);
   const [refinementsRemaining, setRefinementsRemaining] = useState<number | null>(null);
   const [revisionCount, setRevisionCount] = useState(0);
   const [unmet, setUnmet] = useState<string | undefined>(undefined);
@@ -273,6 +298,8 @@ export default function TripsScreen() {
     } catch (e) {
       const code = (e as Error).message;
       if (code === "upgrade_required") {
+        // Say why, so closing the paywall doesn't leave a silent screen.
+        setErrorText("You've used your free trip plan. Marker Pro includes 20 plans a month.");
         router.push("/paywall");
       } else if (code === "monthly_limit") {
         setErrorText("You've used this month's plans. Resets on the 1st.");
@@ -398,13 +425,22 @@ export default function TripsScreen() {
           Editor-built trips, free for everyone.
         </Text>
         {skin.tripTemplates.map((t) => (
-          <TemplateCard
+          <View
             key={t.slug}
-            template={t}
-            onTune={(tuneRegion, tuneDays) =>
-              setPrefill((p) => ({ region: tuneRegion, days: tuneDays, startDate: null, endDate: null, nonce: p.nonce + 1 }))
-            }
-          />
+            onLayout={(e) => {
+              templateY.current[t.slug] = e.nativeEvent.layout.y;
+            }}
+          >
+            <TemplateCard
+              template={t}
+              focused={focusTemplate === t.slug}
+              onTune={(tuneRegion, tuneDays) => {
+                setPrefill((p) => ({ region: tuneRegion, days: tuneDays, startDate: null, endDate: null, nonce: p.nonce + 1 }));
+                // the planner form is at the top: take the golfer there so "Tune it" visibly does something
+                scrollRef.current?.scrollTo({ y: 0, animated: true });
+              }}
+            />
+          </View>
         ))}
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: spacing.xl, marginBottom: spacing.sm }}>
@@ -444,12 +480,27 @@ export default function TripsScreen() {
             style={styles.joinButton}
             onPress={() =>
               requireSignIn("Sign in to join a friend's trip.") &&
-              Alert.prompt("Join a trip", "Enter the 6-letter invite code", async (code) => {
+              Alert.prompt("Join a trip", "Enter the invite code your friend shared", async (code) => {
                 if (!code?.trim()) return;
+                const mine = (savedPlans ?? []).find((t) => t.invite_code === code.trim().toUpperCase());
+                if (mine) {
+                  Alert.alert("Already on it", `"${mine.title ?? mine.request?.region ?? "This trip"}" is already in Your trips.`);
+                  return;
+                }
                 try {
                   await joinTrip.mutateAsync(code.trim());
-                } catch {
-                  Alert.alert("Couldn't join", "Check the code and try again.");
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                  Alert.alert("You're in", "The trip is now in Your trips, below. You can view and edit it with the group.");
+                } catch (e) {
+                  const msg = String((e as Error).message ?? "");
+                  Alert.alert(
+                    "Couldn't join",
+                    msg.includes("too_many_attempts")
+                      ? "Too many tries in a short time. Wait a while and try again."
+                      : msg.includes("invalid_code")
+                        ? "That code doesn't match a trip. Check it with your friend."
+                        : "Check your connection and try again.",
+                  );
                 }
               })
             }
@@ -604,7 +655,7 @@ function Itinerary({
           <Ionicons name={savedAll ? "checkmark-circle" : "bookmark-outline"} size={16} color="#FFF" />
           <Text style={styles.saveAllText}>
             {savedAll
-              ? "Saved — they're on your map now"
+              ? "Saved — they're in My Golf now"
               : `Add all ${unlogged.length} to ${skin.vocab.wantTo.toLowerCase()}`}
           </Text>
         </Pressable>
@@ -636,7 +687,10 @@ function CommunityTripCard({ trip }: { trip: PublishedTrip }) {
   const adoptTrip = useAdoptTrip();
   const reportContent = useReportContent();
   const blockUser = useBlockUser();
-  const [voted, setVoted] = useState(false);
+  // Start from the server's record, so a second tap never removes a real
+  // earlier vote; roll back if the server refuses (e.g. voting your own trip).
+  const [voted, setVoted] = useState(!!trip.my_vote);
+  useEffect(() => setVoted(!!trip.my_vote), [trip.my_vote]);
   const [adopted, setAdopted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -644,8 +698,9 @@ function CommunityTripCard({ trip }: { trip: PublishedTrip }) {
     Haptics.selectionAsync().catch(() => {});
     const next = !voted;
     setVoted(next);
-    if (next) voteTrip.mutate(trip.id);
-    else unvoteTrip.mutate(trip.id);
+    const rollback = { onError: () => setVoted(!next) };
+    if (next) voteTrip.mutate(trip.id, rollback);
+    else unvoteTrip.mutate(trip.id, rollback);
   };
 
   const adopt = async () => {
@@ -747,6 +802,8 @@ function TripCard({ plan }: { plan: TripPlan }) {
   const publishTrip = usePublishTrip();
   const unpublishTrip = useUnpublishTrip();
   const inviteFriendToTrip = useInviteFriendToTrip();
+  const rotateCode = useRotateInviteCode();
+  const leaveTrip = useLeaveTrip();
   const { data: publishedTrips } = usePublishedTrips();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -755,7 +812,9 @@ function TripCard({ plan }: { plan: TripPlan }) {
   const [invitedFriendIds, setInvitedFriendIds] = useState<Set<string>>(new Set());
   const isOwner = plan.user_id === session?.user.id;
   const title = plan.title ?? plan.request.region;
-  const isPublished = (publishedTrips ?? []).some((t) => t.id === plan.id);
+  // From the trip row itself, not the top-50 feed (a published trip outside
+  // the feed used to show "Publish" and could never be unpublished).
+  const isPublished = plan.published_at != null || (publishedTrips ?? []).some((t) => t.id === plan.id);
 
   // The conversation can replace this trip's itinerary in place, ahead of
   // the ["trips"] query refetching. `appliedJson` keeps a server refresh
@@ -828,6 +887,19 @@ function TripCard({ plan }: { plan: TripPlan }) {
         // The code share stays exactly as it was, for people who aren't
         // friends yet. Picking a friend is an additional door next to it.
         ...(isOwner ? [{ text: "Invite a friend", onPress: () => setFriendPickerOpen(true) }] : []),
+        ...(isOwner
+          ? [
+              {
+                text: "Reset code",
+                style: "destructive" as const,
+                onPress: () =>
+                  rotateCode.mutate(plan.id, {
+                    onSuccess: (fresh) => Alert.alert("New code", `${fresh}\n\nThe old code no longer works. People already on the trip stay on it.`),
+                    onError: () => Alert.alert("Couldn't reset the code", "Please try again."),
+                  }),
+              },
+            ]
+          : []),
         {
           text: "Share code",
           onPress: () =>
@@ -890,12 +962,36 @@ function TripCard({ plan }: { plan: TripPlan }) {
                 onPress={() =>
                   Alert.alert("Delete trip?", `"${title}" will be removed for everyone on it.`, [
                     { text: "Cancel", style: "cancel" },
-                    { text: "Delete", style: "destructive", onPress: () => deleteTrip.mutate(plan.id) },
+                    {
+                      text: "Delete",
+                      style: "destructive",
+                      onPress: () =>
+                        deleteTrip.mutate(plan.id, { onError: () => Alert.alert("Couldn't delete the trip", "Please try again.") }),
+                    },
                   ])
                 }
               >
                 <Ionicons name="trash-outline" size={16} color="#B4552D" />
                 <Text style={[styles.tripActionText, { color: "#B4552D" }]}>Delete</Text>
+              </Pressable>
+            )}
+            {!isOwner && (
+              <Pressable
+                style={styles.tripAction}
+                disabled={leaveTrip.isPending}
+                onPress={() =>
+                  Alert.alert("Leave this trip?", `"${title}" will disappear from Your trips. You can rejoin with the code.`, [
+                    { text: "Cancel", style: "cancel" },
+                    {
+                      text: "Leave",
+                      style: "destructive",
+                      onPress: () => leaveTrip.mutate(plan.id, { onError: () => Alert.alert("Couldn't leave", "Please try again.") }),
+                    },
+                  ])
+                }
+              >
+                <Ionicons name="exit-outline" size={16} color="#B4552D" />
+                <Text style={[styles.tripActionText, { color: "#B4552D" }]}>Leave</Text>
               </Pressable>
             )}
           </View>
@@ -933,6 +1029,9 @@ function TripCard({ plan }: { plan: TripPlan }) {
 }
 
 /** In-place itinerary editor: title, start date, stops and days. */
+/** Server limit (sanitize_itinerary): more stops in one day are dropped on save. */
+const MAX_STOPS_PER_DAY = 8;
+
 function TripEditor({ plan, onDone }: { plan: TripPlan; onDone: () => void }) {
   const updateTrip = useUpdateTrip();
   const [title, setTitle] = useState(plan.title ?? plan.request.region);
@@ -961,8 +1060,31 @@ function TripEditor({ plan, onDone }: { plan: TripPlan; onDone: () => void }) {
   const renumber = (list: TripItinerary["days"]) =>
     list.map((d, i) => ({ ...d, day: i + 1 }));
 
+  // Any change to which stops are where makes the planner's "N km apart" hops
+  // and (when a stop is removed) its summary wrong, so save drops them.
+  const stopsChanged = useRef(false);
+
+  /** Up/down within a day; past either end it moves to the next/previous day. */
+  const moveStop = (dayIdx: number, idx: number, dir: -1 | 1) => {
+    markDirty();
+    stopsChanged.current = true;
+    setDays((prev) => {
+      const next = prev.map((d) => ({ ...d, places: [...d.places] }));
+      const day = next[dayIdx]!;
+      const [stop] = day.places.splice(idx, 1);
+      if (!stop) return prev;
+      const target = idx + dir;
+      if (target >= 0 && target <= day.places.length) day.places.splice(target, 0, stop);
+      else if (dir < 0 && dayIdx > 0) next[dayIdx - 1]!.places.push(stop);
+      else if (dir > 0 && dayIdx < next.length - 1) next[dayIdx + 1]!.places.unshift(stop);
+      else return prev;
+      return next;
+    });
+  };
+
   const removeStop = (dayIdx: number, placeId: string) => {
     markDirty();
+    stopsChanged.current = true;
     setDays((prev) =>
       prev.map((d, i) => (i === dayIdx ? { ...d, places: d.places.filter((p) => p.id !== placeId) } : d)),
     );
@@ -970,8 +1092,13 @@ function TripEditor({ plan, onDone }: { plan: TripPlan; onDone: () => void }) {
 
   const addStop = async (dayIdx: number, slug: string) => {
     try {
+      if ((days[dayIdx]?.places.length ?? 0) >= MAX_STOPS_PER_DAY) {
+        Alert.alert("That day is full", `A day can hold ${MAX_STOPS_PER_DAY} stops. Add a day for more.`);
+        return;
+      }
       const place = await fetchPlaceBySlug(slug);
       markDirty();
+      stopsChanged.current = true;
       setDays((prev) =>
         prev.map((d, i) =>
           i === dayIdx && !d.places.some((p) => p.id === place.id)
@@ -987,13 +1114,24 @@ function TripEditor({ plan, onDone }: { plan: TripPlan; onDone: () => void }) {
   };
 
   const save = async () => {
+    const before = new Set(plan.itinerary.days.flatMap((d) => d.places.map((p) => p.id)));
+    const after = new Set(days.flatMap((d) => d.places.map((p) => p.id)));
+    const removedAny = [...before].some((id) => !after.has(id));
+    const outDays = stopsChanged.current
+      ? days.map((d) => ({ ...d, places: d.places.map(({ nextHopKm: _hop, ...rest }) => rest) }))
+      : days;
     try {
       await updateTrip.mutateAsync({
         tripId: plan.id,
         patch: {
           title: title.trim() || null,
           start_date: startDate,
-          itinerary: { ...plan.itinerary, days: renumber(days) },
+          itinerary: {
+            ...plan.itinerary,
+            // the planner's summary names its picks; it's wrong once one is gone
+            summary: removedAny ? "" : plan.itinerary.summary,
+            days: renumber(outDays),
+          },
         },
       });
       onDone();
@@ -1059,6 +1197,7 @@ function TripEditor({ plan, onDone }: { plan: TripPlan; onDone: () => void }) {
                 hitSlop={8}
                 onPress={() => {
                   markDirty();
+                  stopsChanged.current = true;
                   setDays((prev) => renumber(prev.filter((_x, i) => i !== dayIdx)));
                 }}
               >
@@ -1066,13 +1205,33 @@ function TripEditor({ plan, onDone }: { plan: TripPlan; onDone: () => void }) {
               </Pressable>
             )}
           </View>
-          {d.places.map((p) => (
+          {d.places.map((p, idx) => (
             <View key={p.id} style={styles.placeRow}>
               <Ionicons name="flag" size={14} color={colors.accent} />
               <View style={{ flex: 1 }}>
                 <Text style={type.body} numberOfLines={1}>{p.name}</Text>
                 <Text style={type.caption}>{[p.city, p.region].filter(Boolean).join(", ")}</Text>
               </View>
+              <Pressable
+                hitSlop={6}
+                disabled={dayIdx === 0 && idx === 0}
+                onPress={() => moveStop(dayIdx, idx, -1)}
+                accessibilityLabel={`Move ${p.name} earlier`}
+              >
+                <Ionicons name="chevron-up" size={18} color={dayIdx === 0 && idx === 0 ? colors.hairline : colors.primary} />
+              </Pressable>
+              <Pressable
+                hitSlop={6}
+                disabled={dayIdx === days.length - 1 && idx === d.places.length - 1}
+                onPress={() => moveStop(dayIdx, idx, 1)}
+                accessibilityLabel={`Move ${p.name} later`}
+              >
+                <Ionicons
+                  name="chevron-down"
+                  size={18}
+                  color={dayIdx === days.length - 1 && idx === d.places.length - 1 ? colors.hairline : colors.primary}
+                />
+              </Pressable>
               <Pressable hitSlop={8} onPress={() => removeStop(dayIdx, p.id)}>
                 <Ionicons name="close-circle-outline" size={18} color={colors.textSecondary} />
               </Pressable>
@@ -1138,13 +1297,18 @@ function TripEditor({ plan, onDone }: { plan: TripPlan; onDone: () => void }) {
 
 function TemplateCard({
   template,
+  focused = false,
   onTune,
 }: {
   template: TripTemplate;
+  focused?: boolean;
   onTune: (region: string, days: number) => void;
 }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(focused);
+  useEffect(() => {
+    if (focused) setOpen(true);
+  }, [focused]);
   const { data: places } = useTemplatePlaces(template.placeSlugs);
   const createTrip = useCreateTrip();
   const requireSignIn = useRequireSignIn();

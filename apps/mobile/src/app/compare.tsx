@@ -69,7 +69,7 @@ export default function CompareScreen() {
     (slugsParam ?? "")
       .split(",")
       .map((s) => decodeURIComponent(s.trim()))
-      .filter(Boolean)
+      .filter((s, i, all) => !!s && all.indexOf(s) === i) // no duplicate columns
       .slice(0, MAX_COMPARE),
   );
   const [pickerOpen, setPickerOpen] = useState(false);

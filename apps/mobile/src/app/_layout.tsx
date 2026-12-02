@@ -1,25 +1,29 @@
 import React from "react";
 import { LogBox } from "react-native";
-import { Stack } from "expo-router";
+import { Stack, router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 
 // Unsigned simulator builds can't touch the keychain, which trips a harmless
 // push-registration read inside expo-notifications (we only use local
 // notifications). Signed builds don't hit this at all.
 LogBox.ignoreLogs([/ExpoPushTokenManager/, /persisted server registration/]);
-import { AuthProvider, useAuth } from "../providers/auth";
+import { AuthProvider, takeReturnTo, useAuth } from "../providers/auth";
 import { PurchasesProvider } from "../providers/purchases";
 import { useProfile } from "../lib/data";
 import { QueryProvider } from "../providers/query";
 import { isBackendConfigured } from "../lib/env";
-import { colors } from "../ui/theme";
-import { ActivityIndicator, View } from "react-native";
+import { BUTTON_H, colors, radii, spacing, type } from "../ui/theme";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { cancelLegacyReminders } from "../lib/reminders";
 
+// Deep links (marker://place/…) open with the tabs underneath, so the course
+// page always has a back button.
+export const unstable_settings = { initialRouteName: "(tabs)" };
+
 function Gate() {
-  const { session, loading } = useAuth();
+  const { session, loading, signOut } = useAuth();
   const signedIn = isBackendConfigured && !!session;
-  const { data: profile, isPending: profilePending } = useProfile();
+  const { data: profile, isPending: profilePending, isError: profileError, refetch, isRefetching } = useProfile();
 
   // Unconditional: needs no server data, only the on-device notification
   // queue, so it must not be gated on auth or a successful fetch — see
@@ -46,6 +50,37 @@ function Gate() {
   booted.current = true;
 
   const needsOnboarding = signedIn && profile != null && profile.handle == null;
+
+  // A new account finishing onboarding goes back to where it signed in from.
+  const wasOnboarding = React.useRef(needsOnboarding);
+  React.useEffect(() => {
+    if (wasOnboarding.current && !needsOnboarding && signedIn) {
+      const to = takeReturnTo();
+      if (to && to !== "/") setTimeout(() => router.push(to as never), 0);
+    }
+    wasOnboarding.current = needsOnboarding;
+  }, [needsOnboarding, signedIn]);
+
+  // Signed in but the profile never loaded: we can't tell whether onboarding is
+  // needed, so don't guess (guessing "no" let new accounts skip their handle).
+  if (signedIn && profile === undefined && profileError) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: spacing.lg, backgroundColor: colors.background }}>
+        <Text style={[type.heading, { textAlign: "center" }]}>Couldn't load your account</Text>
+        <Text style={[type.caption, { textAlign: "center", marginTop: spacing.xs }]}>Check your connection and try again.</Text>
+        <Pressable
+          onPress={() => refetch()}
+          disabled={isRefetching}
+          style={{ marginTop: spacing.lg, height: BUTTON_H, alignSelf: "stretch", borderRadius: radii.control, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center", opacity: isRefetching ? 0.6 : 1 }}
+        >
+          <Text style={{ color: "#FFF", fontSize: 16, fontWeight: "700" }}>{isRefetching ? "Trying…" : "Try again"}</Text>
+        </Pressable>
+        <Pressable onPress={() => signOut()} style={{ marginTop: spacing.md }} hitSlop={8}>
+          <Text style={{ color: colors.primary, fontSize: 15, fontWeight: "600" }}>Sign out</Text>
+        </Pressable>
+      </View>
+    );
+  }
   const header = { headerShown: true, headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.primary };
 
   // V2 (decision 0004): guests browse everything public — Explore, course

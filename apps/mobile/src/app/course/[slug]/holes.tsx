@@ -37,6 +37,7 @@ import {
 } from "../../../lib/holes";
 import { isViewerConfigured, parseViewerMessage, resolveAssetUrl, setViewScript, useSceneInfo, viewerUrl } from "../../../lib/viewer";
 import { useRequireSignIn } from "../../../providers/auth";
+import { StatusScreen } from "../../../ui/StatusScreen";
 
 const shownRating = (r: number) => (r / 2).toFixed(1);
 
@@ -44,8 +45,11 @@ export default function HolesScreen() {
   const { slug, hole: holeParam, mode: modeParam } = useLocalSearchParams<{ slug: string; hole?: string; mode?: string }>();
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const { data: place } = usePlace(slug ?? "");
-  const { data: holes, isPending: holesPending } = useCourseHoles(place?.id);
+  const { data: place, isPending: placePending, isError: placeError, refetch: refetchPlace } = usePlace(slug ?? "");
+  const holesQuery = useCourseHoles(place?.id);
+  const holes = holesQuery.data;
+  // isLoading, not isPending: a disabled query (no place row) is "pending" forever.
+  const holesPending = holesQuery.isLoading;
   const { data: views } = useBestHoleViews(place?.id);
   const { data: scene, isPending: scenePending } = useSceneInfo(slug);
   const holeIds = useMemo(() => (holes ?? []).map((h) => h.id), [holes]);
@@ -132,6 +136,15 @@ export default function HolesScreen() {
         : null))
     : null;
   const elev = elevationPhrase(current?.elevChangeFt);
+
+  if (placeError) {
+    return (
+      <StatusScreen icon="cloud-offline-outline" title="Couldn't load this course" body="Check your connection and try again." onRetry={() => refetchPlace()} />
+    );
+  }
+  if (!placePending && !place) {
+    return <StatusScreen icon="golf-outline" title="Course not found" body="This link doesn't match a course we know." />;
+  }
 
   return (
     <>

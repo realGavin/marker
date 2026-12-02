@@ -1,15 +1,5 @@
 import React, { useEffect, useMemo, useState, useDeferredValue } from "react";
-import {
-  ActivityIndicator,
-  FlatList,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { ActivityIndicator, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, Alert, Linking } from "react-native";
 import * as Location from "expo-location";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
@@ -116,8 +106,11 @@ export function Discover({ onShowOnMap }: { onShowOnMap: (f: FocusRequest) => vo
       .then((v) => setArea(v ? (JSON.parse(v) as Area) : null))
       .catch(() => setArea(null));
   }, []);
-  const effectiveArea: Area | null =
-    area ?? (profile?.home_region ? { kind: "state", code: profile.home_region } : null);
+  // "Near me" saved but location now unavailable: fall back to home state (or
+  // anywhere) and say so, instead of a "Near you" header over a nationwide feed.
+  const [hereFailed, setHereFailed] = useState(false);
+  const homeArea: Area | null = profile?.home_region ? { kind: "state", code: profile.home_region } : null;
+  const effectiveArea: Area | null = area?.kind === "here" && hereFailed ? homeArea : (area ?? homeArea);
 
   const chooseArea = (a: Area) => {
     setArea(a);
@@ -134,13 +127,28 @@ export function Discover({ onShowOnMap }: { onShowOnMap: (f: FocusRequest) => vo
         ? await Location.requestForegroundPermissionsAsync()
         : await Location.getForegroundPermissionsAsync();
       if (perm.status !== "granted") {
-        if (prompt) setLocDenied(true);
+        setHereFailed(true);
+        if (prompt) {
+          setLocDenied(true);
+          // A native alert shows above the area picker sheet too.
+          Alert.alert(
+            "Location is off",
+            "Turn on location for Marker to see courses near you. It's only used on this device.",
+            perm.canAskAgain
+              ? [{ text: "OK" }]
+              : [{ text: "Not now", style: "cancel" }, { text: "Open Settings", onPress: () => Linking.openSettings() }],
+          );
+        }
         return false;
       }
       const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       setHere([loc.coords.latitude, loc.coords.longitude]);
+      setHereFailed(false);
+      setLocDenied(false);
       return true;
     } catch {
+      setHereFailed(true);
+      if (prompt) Alert.alert("Couldn't find your location", "Try again in a moment, or pick a state instead.");
       return false;
     } finally {
       setLocBusy(false);
@@ -157,7 +165,13 @@ export function Discover({ onShowOnMap }: { onShowOnMap: (f: FocusRequest) => vo
 
   const state = effectiveArea?.kind === "state" ? STATES.find((s) => s.code === effectiveArea.code) : undefined;
   const nearMode = effectiveArea?.kind === "here" && !!here;
-  const areaLabel = nearMode ? "Near you" : state ? state.name : effectiveArea?.kind === "here" ? "Near you" : "Anywhere in the US";
+  const areaLabel = nearMode
+    ? "Near you"
+    : state
+      ? state.name
+      : effectiveArea?.kind === "here"
+        ? locBusy ? "Finding you…" : "Near you"
+        : "Anywhere in the US";
   const center: [number, number] | null = nearMode ? here : state ? [state.lat, state.lng] : null;
 
   const feed = useMemo(() => {
@@ -337,7 +351,7 @@ export function Discover({ onShowOnMap }: { onShowOnMap: (f: FocusRequest) => vo
 
           {/* Spotlight: an editor's trip idea, big. */}
           {feed.spotlight && (
-            <Pressable style={styles.spotlight} onPress={() => router.navigate("/trips")}>
+            <Pressable style={styles.spotlight} onPress={() => router.navigate({ pathname: "/trips", params: { template: feed.spotlight!.slug } })}>
               {feed.spotlightPin && <PlacePhoto slug={feed.spotlightPin.slug} height={210} style={{ borderRadius: 0 }} />}
               <View style={styles.spotlightBody}>
                 <Text style={type.label}>Trip idea · {feed.spotlight.days} days</Text>
@@ -358,7 +372,7 @@ export function Discover({ onShowOnMap }: { onShowOnMap: (f: FocusRequest) => vo
               </Section>
             )
           ) : (
-            <Pressable style={styles.locate} onPress={pickNearMe} disabled={locBusy}>
+            <Pressable style={styles.locate} onPress={() => (locDenied ? Linking.openSettings() : pickNearMe())} disabled={locBusy}>
               <Ionicons name="navigate-outline" size={18} color={colors.primary} />
               <Text style={[type.body, { flex: 1 }]}>
                 {locDenied ? "Location is off. Turn it on in Settings to see courses near you." : "Show courses near me"}
@@ -434,7 +448,7 @@ export function Discover({ onShowOnMap }: { onShowOnMap: (f: FocusRequest) => vo
             <Section title="Golf trip inspiration" action="Trips" onAction={() => router.navigate("/trips")}>
               <View style={{ paddingHorizontal: spacing.page, gap: spacing.sm }}>
                 {feed.trips.map((t) => (
-                  <Pressable key={t.slug} style={styles.tripRow} onPress={() => router.navigate("/trips")}>
+                  <Pressable key={t.slug} style={styles.tripRow} onPress={() => router.navigate({ pathname: "/trips", params: { template: t.slug } })}>
                     <PlacePhoto slug={t.placeSlugs[0]!} height={64} style={styles.tripThumb} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.cardTitle} numberOfLines={1}>

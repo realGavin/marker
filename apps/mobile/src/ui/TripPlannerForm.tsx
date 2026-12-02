@@ -12,7 +12,7 @@ import type { TripBrief } from "../lib/data";
 const LOADING_LINES = [
   "Reading the map…",
   "Pacing out your days…",
-  "Weighing the drive times…",
+  "Spacing out the stops…",
   "Putting the route in order…",
 ];
 
@@ -131,7 +131,7 @@ export function TripPlannerForm({
   initialEndDate?: string | null;
   pending: boolean;
   errorText: string | null;
-  onSubmit: (brief: TripBrief) => void;
+  onSubmit: (brief: TripBrief) => void | Promise<void>;
 }) {
   const [region, setRegion] = useState(initialRegion);
   const [days, setDays] = useState(initialDays);
@@ -170,9 +170,10 @@ export function TripPlannerForm({
   // reason: on the free tier a doubled submit spends two plans against an
   // allowance of one.
   const sendingRef = useRef(false);
-  // `onSubmit` doesn't return a promise this form can await (the parent
-  // fires an async mutation but hands back void), so the ref can only be
-  // released once `pending` confirms the in-flight request is over.
+  // Released when the submit settles (below) and, belt and braces, whenever
+  // `pending` drops. Releasing on settle matters: a guest's submit opens the
+  // sign-in sheet and never sets `pending`, which used to leave the button
+  // dead after they signed in.
   React.useEffect(() => {
     if (!pending) sendingRef.current = false;
   }, [pending]);
@@ -184,7 +185,7 @@ export function TripPlannerForm({
   const submit = () => {
     if (sendingRef.current || pending || !region.trim()) return;
     sendingRef.current = true;
-    onSubmit({
+    Promise.resolve(onSubmit({
       region: region.trim(),
       startDate: startDate ?? undefined,
       endDate: endDate ?? undefined,
@@ -195,6 +196,8 @@ export function TripPlannerForm({
       includeWishlist: includeWishlist || undefined,
       avoidPlayed: avoidPlayed || undefined,
       notes: notes.trim() || undefined,
+    })).finally(() => {
+      sendingRef.current = false;
     });
   };
 

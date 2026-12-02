@@ -5,7 +5,6 @@ import * as Sharing from "expo-sharing";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
 import { BUTTON_H, colors, radii, spacing, type } from "./theme";
-import { useAuth } from "../providers/auth";
 import { useMyLogs, useMyRank, useProfile } from "../lib/data";
 import { ShareCard } from "./ShareCard";
 
@@ -14,13 +13,13 @@ import { ShareCard } from "./ShareCard";
  * map card. Shown at the top of My Golf (V2) and on Profile.
  */
 export function usePassport() {
-  const { session } = useAuth();
   const { data: profile } = useProfile();
   const { data: rank } = useMyRank();
-  const handle = profile?.handle ?? session?.user.email?.split("@")[0] ?? null;
+  // Never fall back to the email: it would print part of it on a shared image.
+  const handle = profile?.handle ?? null;
   // only wear a badge once there's a collection behind it
   const badge = rank && rank.visited_count >= 3 ? `TOP ${rank.top_percent}%` : null;
-  const name = profile?.display_name ?? (profile?.handle ? `@${profile.handle}` : (session?.user.email ?? null));
+  const name = profile?.display_name ?? (profile?.handle ? `@${profile.handle}` : null);
   return { handle, badge, name, topPercent: rank?.top_percent ?? null };
 }
 

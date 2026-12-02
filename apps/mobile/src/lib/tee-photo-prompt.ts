@@ -183,5 +183,11 @@ export function useTeePhotoPrompt(enabled: boolean) {
     };
   }, [enabled, optIn, onPosition]);
 
+  // Signed out (or opted out): drop any prompt already showing, so a guest
+  // can't tap through to the sign-in-only tee-photo screen.
+  useEffect(() => {
+    if (!enabled || optIn !== "on") setPrompt(null);
+  }, [enabled, optIn]);
+
   return { optIn, prompt, dismiss: () => setPrompt(null) };
 }

@@ -17,6 +17,7 @@ import { colors, spacing, type, radii } from "../ui/theme";
 import { useUpdateProfile, useUpsertLog } from "../lib/data";
 import { pins, searchPins, type Pin } from "../lib/pins";
 import { getSupabase } from "../lib/supabase";
+import { useAuth } from "../providers/auth";
 
 const STATES = [...new Set(pins.map((p) => p.region))].sort();
 
@@ -30,6 +31,7 @@ export default function OnboardingScreen() {
   const [saving, setSaving] = useState(false);
   const updateProfile = useUpdateProfile();
   const upsertLog = useUpsertLog();
+  const { signOut } = useAuth();
 
   const results = useMemo(() => searchPins(query, 8), [query]);
 
@@ -57,9 +59,12 @@ export default function OnboardingScreen() {
         handle: handle.trim().toLowerCase(),
         home_region: homeState,
       });
-    } catch {
-      setHandleError("That handle is taken — try another.");
-      setStep(0);
+    } catch (e) {
+      // 23505 = unique violation: someone has the handle. Anything else is a
+      // network/server problem, not the golfer's choice of name.
+      const code = (e as { code?: string } | null)?.code;
+      setHandleError(code === "23505" ? "That handle is taken — try another." : "Couldn't save — check your connection and try again.");
+      setStep(code === "23505" ? 0 : step);
       setSaving(false);
       return;
     }
@@ -84,10 +89,23 @@ export default function OnboardingScreen() {
       style={styles.container}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <View style={styles.progress}>
-        {[0, 1, 2].map((i) => (
-          <View key={i} style={[styles.progressDot, i <= step && { backgroundColor: colors.accent }]} />
-        ))}
+      {/* Way back / way out: a step back, or sign out (wrong account). */}
+      <View style={styles.topBar}>
+        {step > 0 ? (
+          <Pressable onPress={() => setStep(step - 1)} hitSlop={10} accessibilityLabel="Back">
+            <Ionicons name="chevron-back" size={24} color={colors.primary} />
+          </Pressable>
+        ) : (
+          <View style={{ width: 24 }} />
+        )}
+        <View style={styles.progress}>
+          {[0, 1, 2].map((i) => (
+            <View key={i} style={[styles.progressDot, i <= step && { backgroundColor: colors.accent }]} />
+          ))}
+        </View>
+        <Pressable onPress={() => signOut()} hitSlop={10}>
+          <Text style={{ color: colors.primary, fontSize: 14, fontWeight: "600" }}>Sign out</Text>
+        </Pressable>
       </View>
 
       {step === 0 && (
@@ -124,7 +142,10 @@ export default function OnboardingScreen() {
         <View style={[styles.step, { flex: 1 }]}>
           <Text style={type.title}>Where's home?</Text>
           <Text style={[type.caption, { marginTop: spacing.xs, marginBottom: spacing.md }]}>
-            Your map will open here.
+            Your map will open here.{" "}
+            <Text style={{ color: colors.primary, fontWeight: "600" }} onPress={() => { setHomeState(null); setStep(2); }}>
+              Skip
+            </Text>
           </Text>
           <ScrollView contentContainerStyle={styles.stateGrid}>
             {STATES.map((s) => (
@@ -186,6 +207,7 @@ export default function OnboardingScreen() {
               {picked.length} picked
             </Text>
           )}
+          {handleError && step === 2 ? <Text style={[type.caption, { color: "#B4552D", marginTop: spacing.sm }]}>{handleError}</Text> : null}
           <Pressable style={[styles.cta, saving && { opacity: 0.5 }]} onPress={finish} disabled={saving}>
             {saving ? (
               <ActivityIndicator color="#FFF" />
@@ -200,8 +222,9 @@ export default function OnboardingScreen() {
 }
 
 const styles = StyleSheet.create({
+  topBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing.page, marginBottom: spacing.xl },
   container: { flex: 1, backgroundColor: colors.background, paddingTop: 80 },
-  progress: { flexDirection: "row", gap: 6, justifyContent: "center", marginBottom: spacing.xl },
+  progress: { flexDirection: "row", gap: 6, justifyContent: "center" },
   progressDot: { width: 24, height: 4, borderRadius: 2, backgroundColor: "#DADAD6" },
   step: { paddingHorizontal: spacing.lg },
   handleRow: {

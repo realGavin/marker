@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useDeferredValue } from "react";
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View, Alert, Linking } from "react-native";
 import {
   Camera,
   GeoJSONSource,
@@ -149,17 +149,36 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
   // est. drive time is radio-style too, and shares the same one-shot location fix
   const [driveMin, setDriveMin] = useState<number | null>(null);
 
+  /** Current position, or null after telling the golfer why not (denied → Settings). */
+  const currentPosition = async (accuracy: Location.Accuracy): Promise<[number, number] | null> => {
+    try {
+      const { status, canAskAgain } = await Location.requestForegroundPermissionsAsync();
+      if (status !== "granted") {
+        Alert.alert(
+          "Location is off",
+          "Turn on location for Marker to see courses near you. Your location is only used on this device.",
+          canAskAgain ? [{ text: "OK" }] : [{ text: "Not now", style: "cancel" }, { text: "Open Settings", onPress: () => Linking.openSettings() }],
+        );
+        return null;
+      }
+      const loc = await Location.getCurrentPositionAsync({ accuracy });
+      return [loc.coords.latitude, loc.coords.longitude];
+    } catch {
+      Alert.alert("Couldn't find your location", "Try again in a moment, or search for a town instead.");
+      return null;
+    }
+  };
+
   const pickDrive = async (min: number) => {
     if (driveMin === min) {
       setDriveMin(null);
       return;
     }
-    const { status } = await Location.requestForegroundPermissionsAsync();
-    if (status !== "granted") return;
-    const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-    setUserLoc([loc.coords.latitude, loc.coords.longitude]);
+    const pos = await currentPosition(Location.Accuracy.Balanced);
+    if (!pos) return;
+    setUserLoc(pos);
     setDriveMin(min);
-    camera.current?.flyTo({ center: [loc.coords.longitude, loc.coords.latitude], zoom: min >= 90 ? 7 : min >= 60 ? 8 : 9, duration: 800 });
+    camera.current?.flyTo({ center: [pos[1], pos[0]], zoom: min >= 90 ? 7 : min >= 60 ? 8 : 9, duration: 800 });
   };
 
   const pickRadius = async (mi: number) => {
@@ -167,12 +186,11 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
       setRadiusMi(null);
       return;
     }
-    const { status } = await Location.requestForegroundPermissionsAsync();
-    if (status !== "granted") return;
-    const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-    setUserLoc([loc.coords.latitude, loc.coords.longitude]);
+    const pos = await currentPosition(Location.Accuracy.High);
+    if (!pos) return;
+    setUserLoc(pos);
     setRadiusMi(mi);
-    camera.current?.flyTo({ center: [loc.coords.longitude, loc.coords.latitude], zoom: mi >= 100 ? 7 : mi >= 50 ? 8 : 9, duration: 800 });
+    camera.current?.flyTo({ center: [pos[1], pos[0]], zoom: mi >= 100 ? 7 : mi >= 50 ? 8 : 9, duration: 800 });
   };
 
   const toggleFilter = (key: string) =>
@@ -300,7 +318,8 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
   const pickResult = (r: SearchResult) => {
     if (r.kind === "place") {
       setQuery("");
-      flyTo(r.pin.lng, r.pin.lat);
+      flyTo(r.pin.lng, r.pin.lat, 14); // past clusterMaxZoom, so the pin stands alone
+      setPreview(r.pin);
     } else if (r.kind === "city") {
       setQuery("");
       flyTo(r.lng, r.lat, 10);
@@ -316,10 +335,8 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
   const nearMe = async () => {
     setLocBusy(true);
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== "granted") return;
-      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      flyTo(loc.coords.longitude, loc.coords.latitude, 10);
+      const pos = await currentPosition(Location.Accuracy.Balanced);
+      if (pos) flyTo(pos[1], pos[0], 10);
     } finally {
       setLocBusy(false);
     }
@@ -602,6 +619,11 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
             </Text>
           </View>
         )}
+        {results.length === 0 && deferredQuery.trim().length >= 2 && (
+          <View style={[styles.results, { padding: spacing.md }]}>
+            <Text style={type.caption}>No courses or towns match "{deferredQuery.trim()}". Try part of the name, or a town.</Text>
+          </View>
+        )}
         {results.length > 0 && (
           <FlatList
             style={styles.results}
@@ -709,7 +731,8 @@ function PreviewCard({
 }) {
   const router = useRouter();
   const { data: logs } = useMyLogs();
-  const { data: place } = usePlace(pin.slug);
+  const { data: place, isPending: placePending } = usePlace(pin.slug);
+  const noRow = !placePending && !place;
   // Slug-keyed off the same app-wide useRatedPlaces() fetch the map screen
   // already made, rather than a per-place round trip (see H2 in the review
   // that removed usePlaceRating from this screen).
@@ -791,6 +814,11 @@ function PreviewCard({
           <Ionicons name="arrow-forward" size={15} color={colors.primary} />
         </Pressable>
       </View>
+      {noRow && (
+        <Text style={[type.caption, { marginTop: spacing.sm }]}>
+          Full details for this course aren't available yet, so it can't be saved or logged.
+        </Text>
+      )}
       {place && (
         <SaveSheet visible={saveOpen} placeId={place.id} placeName={place.name} onClose={() => setSaveOpen(false)} />
       )}

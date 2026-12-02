@@ -55,6 +55,7 @@ import { pins } from "../../lib/pins";
 import { bookingLinks, useBookingChannels } from "../../lib/booking";
 import { useRequireSignIn } from "../../providers/auth";
 import { SaveSheet } from "../../ui/SaveSheet";
+import { StatusScreen } from "../../ui/StatusScreen";
 import { AddToTripSheet } from "../../ui/AddToTripSheet";
 import { isViewerConfigured, useSceneInfo } from "../../lib/viewer";
 import { useCourseHoles } from "../../lib/holes";
@@ -87,7 +88,7 @@ const CLUSTER_MAX = 4;
 export default function PlaceScreen() {
   const { slug } = useLocalSearchParams<{ slug: string }>();
   const router = useRouter();
-  const { data: place, isPending, isError } = usePlace(slug ?? "");
+  const { data: place, isPending, isError, refetch: refetchPlace } = usePlace(slug ?? "");
   const { data: similar } = useSimilarPlaces(place?.id);
   const { data: logs } = useMyLogs();
   const upsert = useUpsertLog();
@@ -153,12 +154,29 @@ export default function PlaceScreen() {
       </View>
     );
   }
-  if (isError || !place) {
+  if (isError) {
     return (
-      <View style={styles.center}>
-        <Text style={type.body}>Couldn't load this {skin.vocab.place}.</Text>
-        <Text style={[type.caption, { marginTop: spacing.xs }]}>Check your connection and try again.</Text>
-      </View>
+      <StatusScreen
+        icon="cloud-offline-outline"
+        title={`Couldn't load this ${skin.vocab.place}`}
+        body="Check your connection and try again."
+        onRetry={() => refetchPlace()}
+      />
+    );
+  }
+  if (!place) {
+    // On the map (bundled pin) but no course row behind it, or a bad link.
+    const pin = pins.find((p) => p.slug === slug);
+    return (
+      <StatusScreen
+        icon="golf-outline"
+        title={pin ? pin.name : `${skin.vocab.place[0]!.toUpperCase()}${skin.vocab.place.slice(1)} not found`}
+        body={
+          pin
+            ? "We don't have the full details for this course yet, so there's no page for it. You can still see it on the map."
+            : "This link doesn't match a course we know."
+        }
+      />
     );
   }
 

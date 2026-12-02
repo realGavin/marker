@@ -370,3 +370,20 @@ export async function reconcileReminders(
     if (needsReschedule) await scheduleVisitReminders(v.id, v.place_name, at, v.travel_minutes);
   }
 }
+
+/**
+ * Cancels every tee-time reminder on this device. Called on sign-out, so the
+ * previous account's alarms never fire for whoever uses the app next.
+ */
+export async function cancelAllVisitReminders(): Promise<void> {
+  try {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    for (const n of scheduled) {
+      if (n.identifier.startsWith("visit-")) {
+        await Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {});
+      }
+    }
+  } catch {
+    /* notifications unavailable — nothing scheduled to cancel */
+  }
+}

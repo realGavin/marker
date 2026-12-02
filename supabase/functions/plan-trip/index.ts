@@ -122,6 +122,15 @@
 //                         created in an earlier month cost nothing at all.
 //                         See turnsTaken() / claimTurn().
 //
+//   rpc/claim_plan_turn   REQUIRED — 20261202000001. (p_user, p_kind, p_since,
+//                         p_cap, p_trip) → uuid | null. Counts and inserts the
+//                         receipt atomically under a per-user advisory lock;
+//                         null = at the cap, nothing written. Service role only.
+//                         EVERY capped claim goes through it (free lifetime
+//                         plan, Pro monthly plan, free lifetime refine, Pro
+//                         monthly refine). Deploy that migration before this
+//                         function, or every create/refine 503s.
+//
 // DEPLOY ORDER — migration, then function, then app build:
 //   1. apply supabase/migrations/ (trip_plans.version + guard trigger, plan_turns)
 //   2. supabase functions deploy plan-trip
@@ -136,6 +145,9 @@ import Anthropic from "npm:@anthropic-ai/sdk";
 
 const MODEL = "claude-haiku-4-5"; // approved architecture decision: cheap, ~$0.01/plan
 const FREE_TRIAL_PLANS = 1;
+// Free trial refinements, LIFETIME across every trip the account owns (counted
+// from plan_turns), not per trip.
+const FREE_TRIAL_REFINES = 1;
 const PRO_PLANS_PER_MONTH = 20;
 // Refinement budget. A refine turn USUALLY reads the candidate block from cache,
 // in which case it costs roughly a tenth of a create turn — but only when the
@@ -393,13 +405,25 @@ async function turnsTaken(
  * It THROWS on failure, and the caller turns that into a 503 without calling the
  * model, because a turn we cannot meter is a turn we must not sell.
  *
+ * THE CLAIM IS ALSO THE CAP CHECK, ATOMICALLY. It calls
+ * rpc/claim_plan_turn (20261202000001), which takes a per-user advisory lock,
+ * counts this user's `kind` receipts in the window (`since` null = lifetime),
+ * and inserts the receipt only if the count is under `cap`. It returns the new
+ * receipt id, or `null` when the user is already at the cap — in which case
+ * NOTHING was written and the caller must refuse with the same 402/429 its
+ * pre-check would have. The turnsTaken() pre-checks above each claim are only a
+ * fast path; they are not the gate. Before this, count and insert were two
+ * separate requests, so N parallel requests all read the same count and all
+ * passed — a free user got N trial plans instead of 1.
+ *
  * ORDERING, on refine: the version CAS runs first and this second. The CAS is the
  * contended write, and losing it means no model call and no charge, so putting it
- * first keeps a lost race free. The residual is that an infrastructure failure
- * here, after a successful CAS, costs the user one of their eight per-trip turns
- * while costing us nothing — visible, rare, and strictly better than the
- * alternative ordering, where every 409 from an honest client's retry would burn
- * a month-cap turn for a request that never reached the model.
+ * first keeps a lost race free. The residuals are that an infrastructure failure
+ * here, or a cap race lost here (parallel refines on DIFFERENT trips that all
+ * passed the pre-check), after a successful CAS, costs the user one of their
+ * eight per-trip turns while costing us nothing — visible, rare, and strictly
+ * better than the alternative ordering, where every 409 from an honest client's
+ * retry would burn a month-cap turn for a request that never reached the model.
  *
  * On create there is no row to CAS yet, so this insert IS the claim, and it runs
  * before the model call and before the trip row exists — which is also what makes
@@ -413,15 +437,25 @@ async function claimTurn(
   userId: string,
   kind: "create" | "refine",
   tripId: string | null,
-): Promise<string | null> {
-  const res = await fetch(`${SB_URL}/rest/v1/plan_turns`, {
+  since: Date | null,
+  cap: number,
+): Promise<{ claimed: true; id: string } | { claimed: false }> {
+  const res = await fetch(`${SB_URL}/rest/v1/rpc/claim_plan_turn`, {
     method: "POST",
-    headers: { ...sbHeaders, Prefer: "return=representation" },
-    body: JSON.stringify({ user_id: userId, kind, trip_id: tripId }),
+    headers: sbHeaders,
+    body: JSON.stringify({
+      p_user: userId,
+      p_kind: kind,
+      p_since: since ? since.toISOString() : null,
+      p_cap: cap,
+      p_trip: tripId,
+    }),
   });
-  if (!res.ok) throw new Error(`plan_turns insert(${kind}): ${res.status} ${await res.text()}`);
-  const rows = await res.json();
-  return Array.isArray(rows) && typeof rows[0]?.id === "string" ? rows[0].id : null;
+  if (!res.ok) throw new Error(`plan_turns claim(${kind}): ${res.status} ${await res.text()}`);
+  const id: unknown = await res.json();
+  if (id === null) return { claimed: false };
+  if (!isUuid(id)) throw new Error(`plan_turns claim(${kind}): unreadable response`);
+  return { claimed: true, id };
 }
 
 /**
@@ -1519,10 +1553,19 @@ async function refine(
   // Refinement caps: per trip, and per month across every turn this user took —
   // counted from the plan_turns ledger, not from surviving trip rows, and hard
   // failing rather than falling open if the count cannot be read.
+  //
+  // Free trial: one plan, ONE refinement over the account's whole history, then
+  // the paywall. This used to be `used >= 1` on THIS trip's refinements_used,
+  // which a free user could reset at will by making another trip by hand
+  // (client insert, adopt_trip, "New trip with this course") — one model call
+  // per trip, forever. The lifetime count comes from the plan_turns ledger; the
+  // per-trip test is kept because refines from before the ledger existed live
+  // only in refinements_used. These are fast pre-checks: the binding cap check
+  // is the atomic claim below (claimTurn → rpc/claim_plan_turn).
   const used = Math.max(0, Number(trip.refinements_used ?? 0));
   if (used >= REFINEMENTS_PER_TRIP) return json({ error: "refinement_limit" }, 429);
-  if (!isPro && used >= 1) {
-    // Free trial: one plan, one refinement, then the paywall.
+  if (!isPro && (used >= FREE_TRIAL_REFINES ||
+      (await turnsTaken(userId, "refine", null)) >= FREE_TRIAL_REFINES)) {
     return json({ error: "upgrade_required" }, 402);
   }
   if (isPro && (await turnsTaken(userId, "refine", monthStart)) >= REFINEMENTS_PER_MONTH) {
@@ -1627,9 +1670,24 @@ async function refine(
     ...(hydrated ? {} : { brief, candidate_ids: candidates.map((c) => c.id) }),
   });
   if (!claimed) return json({ error: "conflict" }, 409);
-  // The monthly meter, written before the spend for the same reason. Throws to a
-  // 503 rather than letting an unmetered turn through — see claimTurn().
-  await claimTurn(userId, "refine", tripId);
+  // The account-wide meter, written before the spend for the same reason, and
+  // checked against the cap in the same atomic statement: free = lifetime
+  // FREE_TRIAL_REFINES, Pro = REFINEMENTS_PER_MONTH this month. Over the cap
+  // (a race the pre-check above could not see) answers exactly as the
+  // pre-check would. Throws to a 503 rather than letting an unmetered turn
+  // through — see claimTurn().
+  const refineClaim = await claimTurn(
+    userId,
+    "refine",
+    tripId,
+    isPro ? monthStart : null,
+    isPro ? REFINEMENTS_PER_MONTH : FREE_TRIAL_REFINES,
+  );
+  if (!refineClaim.claimed) {
+    return isPro
+      ? json({ error: "refinement_limit" }, 429)
+      : json({ error: "upgrade_required" }, 402);
+  }
 
   const first = await compose(anthropic, cachedBlock, turn, 1, "refine");
   if (!first.out) return plannerFailed(first.diag, { mode: "refine", tripId });
@@ -2015,7 +2073,23 @@ async function create(
   // On create there is no row to CAS yet, so the ledger row IS the claim — and
   // that is also what makes the free-tier gate real, because it no longer waits
   // on a trip row appearing further down.
-  const turnId = await claimTurn(userId, "create", null);
+  //
+  // The claim is also the binding cap check (atomic; see claimTurn): the
+  // turnsTaken() pre-check at the top of create() is only a fast path, and N
+  // parallel creates that all passed it are cut off here at the cap.
+  const createClaim = await claimTurn(
+    userId,
+    "create",
+    null,
+    isPro ? monthStart : null,
+    isPro ? PRO_PLANS_PER_MONTH : FREE_TRIAL_PLANS,
+  );
+  if (!createClaim.claimed) {
+    return isPro
+      ? json({ error: "monthly_limit" }, 429)
+      : json({ error: "upgrade_required" }, 402);
+  }
+  const turnId = createClaim.id;
 
   const emptyPlan = (r: typeof result) => !r || r.itinerary.days.every((d) => d.places.length === 0);
 

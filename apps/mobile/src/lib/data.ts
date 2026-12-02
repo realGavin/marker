@@ -127,11 +127,17 @@ export function useUpsertLog() {
       );
       if (error) throw error;
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["my-logs"] });
-      qc.invalidateQueries({ queryKey: ["list-items"] });
-    },
+    onSuccess: (_d, input) => invalidateAfterLog(qc, input.placeId),
   });
+}
+
+/** A log change moves the golfer's rank badge and the course's rating, not just their lists. */
+function invalidateAfterLog(qc: ReturnType<typeof useQueryClient>, placeId: string) {
+  qc.invalidateQueries({ queryKey: ["my-logs"] });
+  qc.invalidateQueries({ queryKey: ["list-items"] });
+  qc.invalidateQueries({ queryKey: ["my-rank"] });
+  qc.invalidateQueries({ queryKey: ["place-rating", placeId] });
+  qc.invalidateQueries({ queryKey: ["rated-places"] });
 }
 
 export function useDeleteLog() {
@@ -141,7 +147,7 @@ export function useDeleteLog() {
       const { error } = await sb().from("place_logs").delete().eq("place_id", placeId);
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["my-logs"] }),
+    onSuccess: (_d, placeId) => invalidateAfterLog(qc, placeId),
   });
 }
 
@@ -171,6 +177,8 @@ export function useLists() {
 
 /** Free accounts can keep this many personal lists; Pro is unlimited (paywall copy). */
 export const FREE_LIST_LIMIT = 3;
+/** The server refuses a free account's 4th list with "list_limit" (lists insert trigger). */
+export const isListLimitError = (e: unknown) => /list_limit/.test(String((e as { message?: string } | null)?.message ?? e ?? ""));
 
 /**
  * Ids of the golfer's OWN lists that already hold this course — drives the
@@ -258,6 +266,8 @@ export interface TripItinerary {
 export interface TripPlan {
   id: string;
   user_id: string;
+  /** Set while the trip is shared to community trips (owner-controlled). */
+  published_at?: string | null;
   title: string | null;
   start_date: string | null; // YYYY-MM-DD
   invite_code: string;
@@ -314,7 +324,7 @@ export function useTripPlans() {
     queryFn: async (): Promise<TripPlan[]> => {
       const { data, error } = await sb()
         .from("trip_plans")
-        .select("id,user_id,title,start_date,invite_code,request,itinerary,created_at,refinements_used,revision_count")
+        .select("id,user_id,title,start_date,invite_code,request,itinerary,created_at,refinements_used,revision_count,published_at")
         .order("created_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as TripPlan[];
@@ -376,6 +386,33 @@ export function useJoinTrip() {
   return useMutation({
     mutationFn: async (code: string) => {
       const { data, error } = await sb().rpc("join_trip", { code });
+      if (error) throw error;
+      return data as string;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["trips"] }),
+  });
+}
+
+/** A member leaves someone else's shared trip (trip_members delete-own policy). */
+export function useLeaveTrip() {
+  const qc = useQueryClient();
+  const { session } = useAuth();
+  return useMutation({
+    mutationFn: async (tripId: string) => {
+      if (!session) throw new Error("not signed in");
+      const { error } = await sb().from("trip_members").delete().eq("trip_id", tripId).eq("user_id", session.user.id);
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["trips"] }),
+  });
+}
+
+/** Owner issues a new invite code; the old one stops working (members already in stay). */
+export function useRotateInviteCode() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (tripId: string) => {
+      const { data, error } = await sb().rpc("rotate_invite_code", { trip: tripId });
       if (error) throw error;
       return data as string;
     },
@@ -1068,6 +1105,8 @@ export interface PublishedTrip {
   votes: number;
   editor_pick: boolean;
   published_at: string;
+  /** Whether the signed-in golfer has already voted for it (view column). */
+  my_vote?: boolean;
 }
 
 /**
@@ -1085,7 +1124,7 @@ export function usePublishedTrips() {
       try {
         const { data, error } = await sb()
           .from("published_trips")
-          .select("id,title,summary,author_handle,author_id,days,stops,votes,editor_pick,published_at")
+          .select("id,title,summary,author_handle,author_id,days,stops,votes,editor_pick,published_at,my_vote")
           .order("editor_pick", { ascending: false })
           .order("votes", { ascending: false })
           .limit(50);
@@ -1109,7 +1148,10 @@ export function usePublishTrip() {
       });
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["published-trips"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["published-trips"] });
+      qc.invalidateQueries({ queryKey: ["trips"] });
+    },
   });
 }
 
@@ -1120,7 +1162,10 @@ export function useUnpublishTrip() {
       const { error } = await sb().rpc("unpublish_trip", { trip: tripId });
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["published-trips"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["published-trips"] });
+      qc.invalidateQueries({ queryKey: ["trips"] });
+    },
   });
 }
 
@@ -1226,7 +1271,13 @@ export function useBlockUser() {
       const { error } = await sb().rpc("block_user", { target: targetUserId });
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["published-trips"] }),
+    // Blocking also ends the friendship server-side: refresh every social view.
+    onSuccess: (_d, targetUserId) => {
+      for (const key of ["published-trips", "friends", "friend-requests", "my-blocks"])
+        qc.invalidateQueries({ queryKey: [key] });
+      qc.removeQueries({ queryKey: ["friend-profile", targetUserId] });
+      qc.removeQueries({ queryKey: ["friend-places", targetUserId] });
+    },
   });
 }
 
