@@ -317,6 +317,12 @@ const QUERY_ALIAS: Record<string, string[]> = {
   muni: ["municipal"],
 };
 /**
+ * Shorthands with two readings: the query is tried both ways and the better
+ * match wins ("la" = Louisiana's code, or Los Angeles; "trump la" → Trump
+ * National Los Angeles, "baton rouge la" → Louisiana).
+ */
+const AMBIGUOUS: Record<string, string[]> = { la: ["los", "angeles"], vegas: ["las", "vegas"], philly: ["philadelphia"] };
+/**
  * Generic words: they help ranking when they match but are never required,
  * so "talega golf course" still finds "Talega Golf Club".
  */
@@ -410,16 +416,19 @@ const NEAR_KM = 30;
 /** How well one query word matches one field's words: exact > prefix > inside a word > typo. */
 function wordScore(q: string, words: string[], w: [exact: number, prefix: number, infix: number, typo: number], fuzzy: boolean): number {
   let best = 0;
-  const maxD = q.length <= 4 ? 1 : 2;
+  const maxD = q.length <= 5 ? 1 : 2;
   for (const t of words) {
     if (t === q) return w[0];
     if (t.startsWith(q)) best = Math.max(best, w[1]);
     else if (q.length >= 3 && t.includes(q)) best = Math.max(best, w[2]);
     else if (fuzzy && best === 0 && q.length >= 4 && t.charCodeAt(0) === q.charCodeAt(0)) {
-      // also compare against the word's same-length prefix, so a typo in a
-      // half-typed word ("pebbel be") still lands
-      const cand = t.length > q.length + maxD ? t.slice(0, q.length) : t;
-      if (boundedEditDistance(q, cand, maxD) <= maxD) best = Math.max(best, w[3]);
+      // compare with the whole word and with its same-length prefix, so a typo
+      // in a short or half-typed word ("pebel" ~ "pebbl…") still lands
+      const d = Math.min(
+        boundedEditDistance(q, t, maxD),
+        t.length > q.length ? boundedEditDistance(q, t.slice(0, q.length), maxD) : maxD + 1,
+      );
+      if (d <= maxD) best = Math.max(best, w[3]);
     }
   }
   return best;
@@ -489,9 +498,39 @@ function readLocation(tokens: string[]): Reading | null {
  * - generic words (golf, club, course, the…) and shorthands (cc, gc, sf, st/saint) are understood.
  */
 export function rankPlaces(query: string, limit = 20): { pin: Pin; score: number }[] {
-  const tokens = searchTokens(query).flatMap((t) => QUERY_ALIAS[t] ?? [t]);
-  if (!tokens.length || tokens.join("").length < 2) return [];
+  const base = searchTokens(query).flatMap((t) => QUERY_ALIAS[t] ?? [t]);
+  if (!base.length || base.join("").length < 2) return [];
   ensureSearchIndex();
+  // One variant per reading of an ambiguous shorthand; keep each course's best score.
+  const variants = [base];
+  if (base.length >= 2 && base.some((t) => AMBIGUOUS[t]))
+    variants.push(base.flatMap((t) => AMBIGUOUS[t] ?? [t]));
+  const merge = (fuzzy: boolean) => {
+    const best = new Map<string, { pin: Pin; score: number }>();
+    for (const v of variants)
+      for (const r of rankTokens(v, fuzzy)) {
+        const prev = best.get(r.pin.slug);
+        if (!prev || r.score > prev.score) best.set(r.pin.slug, r);
+      }
+    return best;
+  };
+  const found = merge(false);
+  if (found.size < 8) {
+    // Typo pass. When real matches exist, typo matches must come close to the
+    // best of them, so "riviera la" doesn't trail off into "River Lakes".
+    let top = 0;
+    for (const f of found.values()) top = Math.max(top, f.score);
+    for (const f of merge(true).values()) {
+      const score = f.score - 3;
+      if (!found.has(f.pin.slug) && (top === 0 || score >= top * 0.75)) found.set(f.pin.slug, { ...f, score });
+    }
+  }
+  return [...found.values()]
+    .sort((a, b) => b.score - a.score || a.pin.name.length - b.pin.name.length)
+    .slice(0, limit);
+}
+
+function rankTokens(tokens: string[], fuzzy: boolean): { pin: Pin; score: number }[] {
 
   const meaningful = tokens.filter((t) => !STOPWORDS.has(t));
   const plain: Reading = meaningful.length
@@ -555,13 +594,7 @@ export function rankPlaces(query: string, limit = 20): { pin: Pin; score: number
     return out;
   };
 
-  let found = run(false);
-  if (found.length < 8) {
-    const seen = new Set(found.map((f) => f.pin.slug));
-    for (const f of run(true)) if (!seen.has(f.pin.slug)) found.push({ ...f, score: f.score - 3 });
-  }
-  found.sort((a, b) => b.score - a.score || a.pin.name.length - b.pin.name.length);
-  return found.slice(0, limit);
+  return run(fuzzy);
 }
 
 /** The town a query names, if any ("talega san clemente" → San Clemente, CA), for a "courses in …" row. */
