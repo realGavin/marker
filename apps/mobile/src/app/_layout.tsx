@@ -35,6 +35,20 @@ function Gate() {
     cancelLegacyReminders().catch(() => {});
   }, []);
 
+  const needsOnboarding = signedIn && profile != null && profile.handle == null;
+
+  // A new account finishing onboarding goes back to where it signed in from.
+  // (Hooks must stay above the boot-spinner early return below: React needs
+  // the same hooks in the same order on every render.)
+  const wasOnboarding = React.useRef(needsOnboarding);
+  React.useEffect(() => {
+    if (wasOnboarding.current && !needsOnboarding && signedIn) {
+      const to = takeReturnTo();
+      if (to && to !== "/") setTimeout(() => router.push(to as never), 0);
+    }
+    wasOnboarding.current = needsOnboarding;
+  }, [needsOnboarding, signedIn]);
+
   // Spinner only while the app boots: once the navigator has mounted it must
   // never unmount, or signing in from (say) a course page would throw away the
   // golfer's place in the app. A signed-in launch waits for the profile so a
@@ -48,18 +62,6 @@ function Gate() {
     );
   }
   booted.current = true;
-
-  const needsOnboarding = signedIn && profile != null && profile.handle == null;
-
-  // A new account finishing onboarding goes back to where it signed in from.
-  const wasOnboarding = React.useRef(needsOnboarding);
-  React.useEffect(() => {
-    if (wasOnboarding.current && !needsOnboarding && signedIn) {
-      const to = takeReturnTo();
-      if (to && to !== "/") setTimeout(() => router.push(to as never), 0);
-    }
-    wasOnboarding.current = needsOnboarding;
-  }, [needsOnboarding, signedIn]);
 
   // Signed in but the profile never loaded: we can't tell whether onboarding is
   // needed, so don't guess (guessing "no" let new accounts skip their handle).
