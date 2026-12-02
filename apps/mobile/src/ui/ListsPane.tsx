@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { colors, spacing, type } from "./theme";
+import { colors, spacing, type, radii } from "./theme";
 import { FREE_LIST_LIMIT, useCreateList, useDeleteList, useListItems, useLists, useMyLogs, useRenameList } from "../lib/data";
 import { usePurchases } from "../providers/purchases";
 
@@ -141,12 +141,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     backgroundColor: colors.primary,
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: spacing.sm,
     height: 34,
   },
   newButtonText: { color: "#FFF", fontWeight: "600", fontSize: 14 },
-  card: { backgroundColor: colors.surface, borderRadius: 4, padding: spacing.md, marginBottom: spacing.sm },
+  card: { backgroundColor: colors.surface, borderRadius: radii.card, padding: spacing.md, marginBottom: spacing.sm },
   progressTrack: {
     flexDirection: "row",
     height: 6,

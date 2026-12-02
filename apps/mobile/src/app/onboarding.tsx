@@ -13,7 +13,7 @@ import {
 } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
-import { colors, spacing, type } from "../ui/theme";
+import { colors, spacing, type, radii } from "../ui/theme";
 import { useUpdateProfile, useUpsertLog } from "../lib/data";
 import { pins, searchPins, type Pin } from "../lib/pins";
 import { getSupabase } from "../lib/supabase";
@@ -209,7 +209,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderWidth: 1,
     borderColor: "#DADAD6",
-    borderRadius: 4,
+    borderRadius: radii.card,
     backgroundColor: colors.surface,
     paddingHorizontal: spacing.md,
   },
@@ -218,7 +218,7 @@ const styles = StyleSheet.create({
   cta: {
     marginTop: spacing.lg,
     height: 50,
-    borderRadius: 4,
+    borderRadius: radii.card,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.primary,
@@ -228,7 +228,7 @@ const styles = StyleSheet.create({
   stateChip: {
     width: 60,
     height: 44,
-    borderRadius: 3,
+    borderRadius: radii.control,
     borderWidth: 1,
     borderColor: "#DADAD6",
     alignItems: "center",
@@ -240,7 +240,7 @@ const styles = StyleSheet.create({
   search: {
     borderWidth: 1,
     borderColor: "#DADAD6",
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: spacing.md,
     height: 46,
     backgroundColor: colors.surface,

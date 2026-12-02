@@ -10,7 +10,7 @@ import { usePurchases } from "../providers/purchases";
 import { useFriendRequests, useFriends, useMyBlocks, useMyLogs, useMyRank, useProfile } from "../lib/data";
 import { ShareCard } from "../ui/ShareCard";
 import { skin } from "../skin";
-import { colors, spacing, type } from "../ui/theme";
+import { colors, spacing, type, radii } from "../ui/theme";
 import { REWARD_RULES } from "@marker/skin-golf";
 import { REWARD_KIND_LABELS, useMyRewards } from "../lib/rewards";
 import { setTeePhotoPromptOptIn, useTeePhotoOptIn } from "../lib/tee-photo-prompt";
@@ -251,7 +251,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   statsCard: {
     backgroundColor: colors.surface,
-    borderRadius: 4,
+    borderRadius: radii.card,
     padding: spacing.md,
     marginTop: spacing.lg,
   },
@@ -260,7 +260,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     marginTop: spacing.md,
     height: 50,
-    borderRadius: 4,
+    borderRadius: radii.card,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.primary,
@@ -271,7 +271,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 3,
     backgroundColor: colors.accentFill,
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: 7,
     paddingVertical: 3,
   },
@@ -281,7 +281,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     marginTop: spacing.sm,
     height: 46,
-    borderRadius: 4,
+    borderRadius: radii.card,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,
@@ -296,7 +296,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.lg,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
-    borderRadius: 4,
+    borderRadius: radii.card,
     borderWidth: 1,
     borderColor: colors.hairline,
     backgroundColor: colors.surface,

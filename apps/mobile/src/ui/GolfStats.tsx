@@ -2,7 +2,7 @@ import React from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { colors, spacing, type } from "./theme";
+import { colors, spacing, type, radii } from "./theme";
 import { stateName } from "../lib/pins";
 import type { MyLog } from "../lib/data";
 import { usePurchases } from "../providers/purchases";
@@ -53,5 +53,5 @@ function StatsByRegion({ logs }: { logs: MyLog[] }) {
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: colors.surface, borderRadius: 4, padding: spacing.md },
+  card: { backgroundColor: colors.surface, borderRadius: radii.card, padding: spacing.md },
 });

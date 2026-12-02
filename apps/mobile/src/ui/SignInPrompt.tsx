@@ -2,7 +2,7 @@ import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { colors, spacing, type } from "./theme";
+import { colors, spacing, type, radii } from "./theme";
 
 /** Card shown to guests where a screen is about their own golf (My Golf, Your trips). */
 export function SignInPrompt({ icon, title, body }: { icon: string; title: string; body: string }) {
@@ -23,7 +23,7 @@ const styles = StyleSheet.create({
   card: {
     alignItems: "center",
     backgroundColor: colors.surface,
-    borderRadius: 4,
+    borderRadius: radii.card,
     borderWidth: 1,
     borderColor: colors.hairline,
     padding: spacing.lg,
@@ -33,7 +33,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     height: 44,
     alignSelf: "stretch",
-    borderRadius: 4,
+    borderRadius: radii.card,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.primary,

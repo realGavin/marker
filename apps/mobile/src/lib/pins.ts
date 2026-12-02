@@ -17,15 +17,41 @@ export interface Pin {
 
 type Tuple = [string, string, number, number, string, string[]?, (string | null)?];
 
+/**
+ * Pin files built before decision 0005 wrote the V1 setting signals under the
+ * style keys ("coastal" = within 3 km of the coast, "desert" = arid climate,
+ * "mountain" = 50 m+ rise). A pin with no DNA difficulty tag can't have a DNA
+ * style, so on those pins the keys are translated to the setting keys the ETL
+ * now emits. Pins carrying DNA (easy/moderate/hard) are already new-format.
+ */
+const LEGACY_SETTING: Record<string, string | null> = { coastal: "near-coast", desert: "arid", mountain: null };
+const DNA_MARKERS = ["easy", "moderate", "hard"];
+function normalizeTags(tags: string[]): string[] {
+  if (tags.some((t) => DNA_MARKERS.includes(t))) return tags;
+  const out: string[] = [];
+  for (const t of tags) {
+    const mapped = t in LEGACY_SETTING ? LEGACY_SETTING[t] : t;
+    if (mapped && !out.includes(mapped)) out.push(mapped);
+  }
+  return out;
+}
+
 export const pins: Pin[] = (raw as Tuple[]).map(([slug, name, lat, lng, region, tags, city]) => ({
   slug,
   name,
   lat,
   lng,
   region,
-  tags: tags ?? [],
+  tags: normalizeTags(tags ?? []),
   city: city ?? null,
 }));
+
+/** How many pins carry each tag — lets screens hide filters that would match nothing. */
+export const countByTag: Record<string, number> = (() => {
+  const c: Record<string, number> = {};
+  for (const p of pins) for (const t of p.tags) c[t] = (c[t] ?? 0) + 1;
+  return c;
+})();
 
 /**
  * Rating stored as 0-20 (half steps); shown as 0-10, one decimal only when

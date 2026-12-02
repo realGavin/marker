@@ -4,7 +4,7 @@ import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useAuth } from "../../providers/auth";
 import { skin } from "../../skin";
-import { colors, spacing, type } from "../../ui/theme";
+import { colors, spacing, type, radii } from "../../ui/theme";
 import { useListItems, useLists, useMyLogs, useRemoveFromList } from "../../lib/data";
 import { CompareBar, toggleCompare } from "../../ui/golf";
 
@@ -157,7 +157,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: colors.surface,
-    borderRadius: 4,
+    borderRadius: radii.card,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },

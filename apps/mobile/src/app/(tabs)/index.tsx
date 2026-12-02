@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { colors, spacing } from "../../ui/theme";
+import { colors, spacing, radii } from "../../ui/theme";
 import { Discover } from "../../ui/Discover";
 import { ExploreMap, type ExploreFocus, type ExploreFocusRequest } from "../../ui/ExploreMap";
 
@@ -54,7 +54,7 @@ export default function ExploreScreen() {
             accessibilityRole="tab"
             accessibilityState={{ selected: mode === m }}
           >
-            <Text style={[styles.segmentText, mode === m && { color: "#FFF" }]}>
+            <Text style={[styles.segmentText, mode === m && { color: colors.textPrimary }]}>
               {m === "discover" ? "Discover" : "Map"}
             </Text>
           </Pressable>
@@ -74,18 +74,27 @@ export default function ExploreScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
+  // Compact segmented control (design tokens, decision 0005): quiet track,
+  // selected segment raised on white — not a solid brand-colour bar.
   segment: {
     flexDirection: "row",
-    marginHorizontal: spacing.md,
+    alignSelf: "flex-start",
+    width: 220,
+    marginHorizontal: spacing.page,
     marginTop: spacing.xs,
-    marginBottom: spacing.xs,
-    backgroundColor: colors.surface,
-    borderRadius: 3,
-    padding: 3,
-    borderWidth: 1,
-    borderColor: colors.hairline,
+    marginBottom: spacing.sm,
+    backgroundColor: colors.hairline,
+    borderRadius: radii.control,
+    padding: 2,
   },
-  segmentButton: { flex: 1, height: 34, borderRadius: 3, alignItems: "center", justifyContent: "center" },
-  segmentActive: { backgroundColor: colors.primary },
-  segmentText: { fontSize: 14, fontWeight: "600", color: colors.textPrimary },
+  segmentButton: { flex: 1, height: 32, borderRadius: radii.control - 2, alignItems: "center", justifyContent: "center" },
+  segmentActive: {
+    backgroundColor: colors.surface,
+    shadowColor: "#000",
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
+  segmentText: { fontSize: 14, fontWeight: "600", color: colors.textSecondary },
 });

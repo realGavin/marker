@@ -342,7 +342,7 @@ const styles = StyleSheet.create({
     minHeight: 56,
     borderWidth: 1,
     borderColor: colors.hairline,
-    borderRadius: 3,
+    borderRadius: radii.control,
     padding: spacing.sm,
     color: colors.textPrimary,
     backgroundColor: colors.background,

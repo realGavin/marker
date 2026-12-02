@@ -4,7 +4,7 @@ import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Haptics from "expo-haptics";
 import { skin } from "../skin";
-import { colors, spacing, type } from "./theme";
+import { colors, spacing, type, radii } from "./theme";
 import {
   FREE_LIST_LIMIT,
   useAddToList,
@@ -209,7 +209,7 @@ const styles = StyleSheet.create({
   done: {
     marginTop: spacing.md,
     height: 48,
-    borderRadius: 4,
+    borderRadius: radii.card,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.primary,

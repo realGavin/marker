@@ -3,7 +3,7 @@ import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
-import { colors, spacing, type } from "./theme";
+import { colors, spacing, type, radii } from "./theme";
 import { useMyLogs } from "../lib/data";
 import { CompareBar, toggleCompare } from "./golf";
 
@@ -121,7 +121,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: colors.surface,
-    borderRadius: 4,
+    borderRadius: radii.card,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },

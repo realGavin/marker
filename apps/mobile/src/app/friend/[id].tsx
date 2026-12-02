@@ -2,7 +2,7 @@ import React, { useMemo } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { colors, spacing, type } from "../../ui/theme";
+import { colors, spacing, type, radii } from "../../ui/theme";
 import { skin } from "../../skin";
 import {
   reportErrorMessage,
@@ -187,7 +187,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 3,
     backgroundColor: colors.accentFill,
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: 7,
     paddingVertical: 3,
   },
@@ -197,7 +197,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     marginTop: spacing.lg,
     height: 46,
-    borderRadius: 4,
+    borderRadius: radii.card,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,

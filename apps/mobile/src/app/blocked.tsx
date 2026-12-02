@@ -1,7 +1,7 @@
 import React from "react";
 import { Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { Stack } from "expo-router";
-import { colors, spacing, type } from "../ui/theme";
+import { colors, spacing, type, radii } from "../ui/theme";
 import { useMyBlocks, useUnblockUser, type BlockedAccount } from "../lib/data";
 
 export default function BlockedScreen() {
@@ -54,7 +54,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     backgroundColor: colors.surface,
-    borderRadius: 4,
+    borderRadius: radii.card,
     borderWidth: 1,
     borderColor: colors.hairline,
     paddingVertical: spacing.sm,
@@ -64,7 +64,7 @@ const styles = StyleSheet.create({
   unblockButton: {
     borderWidth: 1.5,
     borderColor: "#B4552D",
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: spacing.sm,
     height: 32,
     alignItems: "center",

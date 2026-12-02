@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Image, type ImageStyle } from "expo-image";
 import type { StyleProp } from "react-native";
 import { photoUrl } from "../lib/env";
+import { radii } from "./theme";
 
 /**
  * Aerial photo of a place, served flat-cost from our own bucket.
@@ -31,7 +32,7 @@ export function PlacePhoto({
       contentFit="cover"
       cachePolicy="memory-disk"
       transition={200}
-      style={[{ width: "100%", height, borderRadius: 4, backgroundColor: "#E4E9E2" }, style]}
+      style={[{ width: "100%", height, borderRadius: radii.card, backgroundColor: "#E4E9E2" }, style]}
     />
   );
 }

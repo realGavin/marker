@@ -2,7 +2,7 @@ import React from "react";
 import { Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { Stack, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { colors, spacing, type } from "../ui/theme";
+import { colors, spacing, type, radii } from "../ui/theme";
 import {
   friendErrorMessage,
   useAcceptFriend,
@@ -184,7 +184,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     backgroundColor: colors.surface,
-    borderRadius: 4,
+    borderRadius: radii.card,
     borderWidth: 1,
     borderColor: colors.hairline,
     paddingVertical: spacing.sm,
@@ -196,7 +196,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing.xs,
     backgroundColor: colors.surface,
-    borderRadius: 4,
+    borderRadius: radii.card,
     borderWidth: 1,
     borderColor: colors.hairline,
     paddingVertical: spacing.sm,
@@ -205,7 +205,7 @@ const styles = StyleSheet.create({
   },
   acceptButton: {
     backgroundColor: colors.primary,
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: spacing.sm,
     height: 32,
     alignItems: "center",
@@ -215,7 +215,7 @@ const styles = StyleSheet.create({
   declineButton: {
     borderWidth: 1.5,
     borderColor: colors.hairline,
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: spacing.sm,
     height: 32,
     alignItems: "center",
@@ -228,7 +228,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     marginTop: spacing.sm,
     height: 46,
-    borderRadius: 4,
+    borderRadius: radii.card,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,

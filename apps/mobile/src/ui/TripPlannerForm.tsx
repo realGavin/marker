@@ -3,7 +3,7 @@ import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Switch, Text, TextI
 import Ionicons from "@expo/vector-icons/Ionicons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { skin } from "../skin";
-import { colors, spacing, type } from "./theme";
+import { colors, spacing, type, radii } from "./theme";
 import { dayDate, localDateString } from "../lib/dates";
 import { searchAll, type SearchResult } from "../lib/pins";
 import type { TripBrief } from "../lib/data";
@@ -341,7 +341,7 @@ const styles = StyleSheet.create({
   suggestions: {
     borderWidth: 1,
     borderColor: "#DADAD6",
-    borderRadius: 3,
+    borderRadius: radii.control,
     backgroundColor: colors.surface,
     marginTop: -spacing.sm + 2,
     overflow: "hidden",
@@ -358,7 +358,7 @@ const styles = StyleSheet.create({
   input: {
     borderWidth: 1,
     borderColor: "#DADAD6",
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: spacing.md,
     paddingVertical: 12,
     backgroundColor: colors.surface,
@@ -369,7 +369,7 @@ const styles = StyleSheet.create({
     flex: 1,
     borderWidth: 1,
     borderColor: "#DADAD6",
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
     backgroundColor: colors.surface,
@@ -380,7 +380,7 @@ const styles = StyleSheet.create({
   stepperButton: {
     width: 28,
     height: 28,
-    borderRadius: 4,
+    borderRadius: radii.card,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#EDEDEA",
@@ -402,14 +402,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     borderWidth: 1,
     borderColor: "#DADAD6",
-    borderRadius: 3,
+    borderRadius: radii.control,
     backgroundColor: colors.surface,
   },
   chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, marginBottom: spacing.xs },
   optionChip: {
     paddingHorizontal: spacing.sm,
     height: 30,
-    borderRadius: 3,
+    borderRadius: radii.control,
     borderWidth: 1,
     borderColor: colors.primary,
     alignItems: "center",
@@ -421,7 +421,7 @@ const styles = StyleSheet.create({
   toggleRow: { flexDirection: "row", alignItems: "center", paddingVertical: spacing.xs },
   generate: {
     height: 50,
-    borderRadius: 4,
+    borderRadius: radii.card,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.primary,

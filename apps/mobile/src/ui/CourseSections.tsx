@@ -21,7 +21,7 @@ import {
   readDna,
   viewSourceBadge,
 } from "@marker/skin-golf";
-import { colors, spacing, type } from "./theme";
+import { colors, spacing, type, radii } from "./theme";
 import { scoreColor } from "./ConditionScore";
 import { PlacePhoto } from "./PlacePhoto";
 import { ImageBadge, Meter, RowLink, SectionHeader, Sparkline, golfStyles } from "./golf";
@@ -30,7 +30,7 @@ import { useCourseNotices, useCourseSummary, useGreennessTrend, type SummaryAspe
 import { useForecast } from "../lib/weather";
 import { bookingLinks, useBookingChannels } from "../lib/booking";
 import { trackCourseEvent } from "../lib/events";
-import { isViewerConfigured, resolveAssetUrl } from "../lib/viewer";
+import { resolveAssetUrl } from "../lib/viewer";
 
 const shortDate = (iso: string) =>
   new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString([], { month: "short", day: "numeric" });
@@ -39,8 +39,8 @@ const shortDate = (iso: string) =>
 
 /**
  * Best still for the course (overview, else hole 1's tee view) with its
- * provenance badge; otherwise the aerial photo. "Walk the course" opens the
- * holes screen (live 3D) whenever the course has mapped holes.
+ * provenance badge; otherwise the aerial photo. Tapping the still opens the
+ * holes screen; the course page's "Explore the course" card is the main entry.
  */
 export function PreviewHero({
   placeId,
@@ -76,15 +76,6 @@ export function PreviewHero({
         </Pressable>
       ) : (
         <PlacePhoto slug={slug} height={190} />
-      )}
-      {canWalk && (
-        <Pressable style={[golfStyles.outlineButton, { marginTop: spacing.sm }]} onPress={() => onWalk()}>
-          <Ionicons name="cube-outline" size={18} color={colors.primary} />
-          <Text style={golfStyles.outlineButtonText}>Walk the course</Text>
-          <Text style={[type.label, { marginLeft: 2 }]}>
-            {holes!.length} holes{isViewerConfigured ? " · 3D" : ""}
-          </Text>
-        </Pressable>
       )}
     </View>
   );
@@ -343,7 +334,7 @@ export function HolesListCard({ placeId, onOpenHole }: { placeId: string; onOpen
 }
 
 const styles = StyleSheet.create({
-  hero: { width: "100%", height: 210, borderRadius: 4, backgroundColor: "#E4E9E2" },
+  hero: { width: "100%", height: 210, borderRadius: radii.card, backgroundColor: "#E4E9E2" },
   instrumentRow: { flexDirection: "row", paddingVertical: spacing.sm },
   instrument: { flex: 1, alignItems: "center", gap: 3 },
   instrumentDivider: { borderRightWidth: 1, borderRightColor: colors.hairline },

@@ -27,7 +27,15 @@ function tags(r: PlaceRow): string[] {
   // Course Intelligence Pack signals (enrich-elevation/-wind/-setting/-length) —
   // emitted verbatim/derived when present, omitted otherwise (partial coverage
   // while those streams are still batching is expected and fine).
-  for (const s of r.attrs.setting ?? []) t.push(s);
+  // Setting signals get their OWN keys (decision 0005): they describe where the
+  // course sits (near the ocean, arid climate, big rise), not its style, and
+  // must not share keys with the DNA style tags below. "mountain" (50 m+ rise)
+  // overlaps "hilly", so it isn't emitted as a separate tag.
+  const SETTING_TAG: Record<string, string | null> = { coastal: "near-coast", desert: "arid", mountain: null, wooded: "wooded", open: "open" };
+  for (const s of r.attrs.setting ?? []) {
+    const k = SETTING_TAG[s] ?? null;
+    if (k) t.push(k);
+  }
   if (r.attrs.windMs != null && r.attrs.windMs > 4) t.push("windy"); // top ~5% of US mean winds
   if (r.attrs.elevRangeM != null && r.attrs.elevRangeM > 40) t.push("hilly");
   // lengthYds is a full-course total (see enrich-length.ts's guard); a
@@ -38,12 +46,10 @@ function tags(r: PlaceRow): string[] {
     else if (r.attrs.lengthYds > 6800) t.push("long");
   }
 
-  // V2 map filters (contract §6.1). Style from the derived course DNA —
-  // parkland/links are new keys; desert/coastal/mountain reuse the existing
-  // setting keys, so they are only added when setting didn't already emit them.
+  // V2 map filters (contract §6.1). Style from the derived course DNA only.
   const dna = r.attrs.dna;
   if (dna) {
-    if (!t.includes(dna.style)) t.push(dna.style);
+    t.push(dna.style);
     t.push(dna.difficulty); // easy | moderate | hard
   }
   const band = r.attrs.greenFeeBand;

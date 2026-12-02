@@ -21,7 +21,9 @@ export default function TabsLayout() {
           tabBarActiveTintColor: colors.primary,
           tabBarInactiveTintColor: "#ABABA7",
           headerStyle: { backgroundColor: colors.background },
-          headerTitleStyle: { color: colors.textPrimary, fontWeight: "400", letterSpacing: 2.5 },
+          // Large, left-aligned screen titles (design tokens, decision 0005).
+          headerTitleAlign: "left",
+          headerTitleStyle: { color: colors.textPrimary, fontSize: 28, fontWeight: "700", letterSpacing: -0.3 },
           headerShadowVisible: false,
           headerRight: () => <AccountButton />,
           tabBarStyle: {
@@ -42,14 +44,14 @@ export default function TabsLayout() {
           name="trips"
           options={{
             title: "Trips",
-            tabBarIcon: ({ color, size }) => <Ionicons name="airplane" color={color} size={size} />,
+            tabBarIcon: ({ color, size }) => <Ionicons name="trail-sign-outline" color={color} size={size} />,
           }}
         />
         <Tabs.Screen
           name="my-golf"
           options={{
             title: "My Golf",
-            tabBarIcon: ({ color, size }) => <Ionicons name="golf" color={color} size={size} />,
+            tabBarIcon: ({ color, size }) => <Ionicons name="golf-outline" color={color} size={size} />,
           }}
         />
       </Tabs>

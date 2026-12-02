@@ -5,7 +5,14 @@ import { skin } from "../skin";
 export const colors = skin.theme.colors;
 export const radii = skin.theme.radii;
 
-export const spacing = { xs: 4, sm: 8, md: 16, lg: 24, xl: 32 } as const;
+/**
+ * Spacing scale. `page` is the horizontal screen padding and `section` the gap
+ * between feed sections (design tokens, decision 0005).
+ */
+export const spacing = { xs: 4, sm: 8, md: 16, lg: 24, xl: 32, page: 20, section: 28 } as const;
+
+/** Primary button height (48–52 pt per the design tokens). */
+export const BUTTON_H = 50;
 
 const t = skin.theme.typography;
 const caps = (on: boolean): TextStyle => (on ? { textTransform: "uppercase" } : {});
@@ -44,7 +51,13 @@ export const type = {
   } satisfies TextStyle,
 };
 
-/** Hairline-bordered surface — this design language uses borders, not shadows. */
+/** Borderless card: surface + radius. The default card from decision 0005 — borders are used selectively. */
+export const softCard = {
+  backgroundColor: colors.surface,
+  borderRadius: radii.card,
+} as const;
+
+/** Hairline-bordered surface, for controls and the few places a border earns its keep. */
 export const hairlineCard = {
   backgroundColor: colors.surface,
   borderWidth: 1,

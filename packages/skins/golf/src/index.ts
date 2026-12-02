@@ -60,12 +60,19 @@ const MONTH_NAMES = [
   "Dec",
 ] as const;
 
-const SETTING_LABELS: Record<NonNullable<GolfAttributes["setting"]>[number], string> = {
-  coastal: "Coastal",
+/**
+ * Course-page chips for attrs.setting. These are LOCATION/landscape signals,
+ * not the course's style (that's attrs.dna.style, shown in the DNA card), so
+ * they say what they measure (decision 0005): "coastal" = within 3 km of the
+ * ocean coastline, "desert" = arid Köppen climate zone, "mountain" = 50 m+ of
+ * rise on the property (shown as the Elevation fact, so no chip).
+ */
+const SETTING_LABELS: Record<NonNullable<GolfAttributes["setting"]>[number], string | null> = {
+  coastal: "Near the coast",
   wooded: "Wooded",
   open: "Open",
-  desert: "Desert",
-  mountain: "Mountain",
+  desert: "Desert climate",
+  mountain: null,
 };
 
 /**
@@ -116,30 +123,31 @@ const vocab = {
 export const golfSkin: Skin = {
   nicheId: "golf",
   vocab,
-  // "Machined Light": paper-white surfaces, black controls, hairline borders,
-  // sharp corners, gold as the single signal color, green reserved for
-  // played-state data (pins), never chrome.
+  // "Machined Light", V2 revision (decision 0005): warm paper surfaces, black
+  // controls, gold as the single brand accent, green reserved for played-state
+  // data (pins), never chrome. Softer corners, borders used sparingly, and a
+  // readable sentence-case type scale; letter-spaced caps only for small labels.
   theme: {
     colors: {
       primary: "#141414",
       primaryDark: "#000000",
-      background: "#F5F5F3",
+      background: "#F6F4EF",
       surface: "#FFFFFF",
       textPrimary: "#141414",
       textSecondary: "#85858A",
       accent: "#A8871E",
       accentFill: "#C9A227",
-      hairline: "#DADAD6",
+      hairline: "#E2DED4",
       visitedPin: "#2C5F49",
       defaultPin: "#B9BDB4",
       wantPin: "#C9A227",
     },
-    radii: { card: 4, control: 3, chip: 3, sheet: 8 },
+    radii: { card: 12, control: 10, chip: 16, sheet: 16 },
     typography: {
-      display: { fontSize: 22, fontWeight: "300", letterSpacing: 2, uppercase: true },
-      heading: { fontSize: 14, fontWeight: "500", letterSpacing: 1.2, uppercase: true },
-      label: { fontSize: 10, letterSpacing: 1.5 },
-      numeral: { fontSize: 22, fontWeight: "200" },
+      display: { fontSize: 28, fontWeight: "700", letterSpacing: -0.3, uppercase: false },
+      heading: { fontSize: 20, fontWeight: "600", letterSpacing: -0.1, uppercase: false },
+      label: { fontSize: 11, letterSpacing: 1.2 },
+      numeral: { fontSize: 24, fontWeight: "300" },
     },
   },
   attributeSchema: golfAttributes,
@@ -202,7 +210,7 @@ export const golfSkin: Skin = {
     const parsed = golfAttributes.safeParse(attrs);
     if (!parsed.success) return [];
     const a = parsed.data;
-    const chips = (a.setting ?? []).map((s) => SETTING_LABELS[s]);
+    const chips = (a.setting ?? []).map((s) => SETTING_LABELS[s]).filter((c): c is string => c !== null);
     // > 4 m/s long-term mean = top ~5% of US courses (median is 2.2) — the
     // honest bar for "notably windy". No "Calm" chip: nearly everything would
     // qualify, which tells the user nothing.
@@ -256,6 +264,7 @@ export const golfSkin: Skin = {
     { key: "holes", label: "Holes" },
     { key: "access", label: "Access" },
     { key: "style", label: "Style" },
+    { key: "setting", label: "Setting" },
     { key: "terrain", label: "Terrain" },
     { key: "character", label: "Character" },
     { key: "length", label: "Length" },
@@ -278,10 +287,16 @@ export const golfSkin: Skin = {
     { key: "desert", label: "Desert", group: "style" },
     { key: "coastal", label: "Coastal", group: "style" },
     { key: "mountain", label: "Mountain", group: "style" },
+    // Setting (decision 0005): where the course sits, NOT its style. Separate
+    // keys from the DNA style ones above so "near the coast" never passes for
+    // a coastal-style course. near-coast = within 3 km of the ocean coastline;
+    // arid = Köppen desert/steppe climate.
+    { key: "near-coast", label: "Near the coast", group: "setting" },
+    { key: "arid", label: "Desert climate", group: "setting" },
     { key: "wooded", label: "Wooded", group: "terrain" },
     { key: "open", label: "Open", group: "terrain" },
+    { key: "hilly", label: "Hilly", group: "terrain" },
     { key: "windy", label: "Windy", group: "character" },
-    { key: "hilly", label: "Hilly", group: "character" },
     { key: "short", label: "Short (<5,800 yds)", group: "length" },
     { key: "long", label: "Long (>6,800 yds)", group: "length" },
     // Difficulty (§6.1) from the derived `attrs.dna.difficulty`.

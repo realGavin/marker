@@ -297,11 +297,17 @@ the mobile app (react-native-webview), as the course embed, and by the AI render
 
 ### 5.2 Mobile app (Expo)
 **Navigation (decision 0004).** Three tabs, one per golfer intent:
-- **Explore** (`(tabs)/index`): two modes, Discover and Map; the last-used mode is stored on the
-  device (`explore-mode-v1`). Discover is built on-device from the bundled pin directory plus
-  public reads: search, "Where should I play?", courses near you (one-shot location, never
-  stored), style collections from derived pin tags (rotating daily), editor's lists, and
-  quick filters that open the map. Map is the V1 map (search, filters, preview card).
+- **Explore** (`(tabs)/index`): two modes, Discover and Map, behind a compact segmented control.
+  The last-used mode is stored on the device (`explore-mode-v1`).
+  - Discover is built on-device from the bundled pin directory plus public reads.
+  - It is location-aware: a "Near me / {state}" header with a Change picker, stored in
+    `discover-area-v1`. The one-shot location is never stored.
+  - Each course appears at most once per feed (decision 0005). Feed order: spotlight trip idea →
+    near you → find your next round (Where should I play + quick filters) → worth the drive →
+    explore by experience (tiles that open the map filtered and centred) → editor's collections →
+    trip inspiration.
+  - Map is the V1 map: search, filters, preview card. Filters that match no bundled pin are
+    hidden.
 - **Trips** (`(tabs)/trips`): unchanged planner, trip ideas, community trips, your trips.
 - **My Golf** (`(tabs)/my-golf`): footprint header (played, want to play, states, lists) over
   Played / Want to play / Lists / Stats panes. Replaces the My courses and Lists tabs and takes
@@ -321,8 +327,25 @@ course.
 
 **Course page order** follows the golfer's relationship to the course: upcoming tee time →
 played → saved (want to play or in a list) → new. Each state has its own section order (e.g. a
-saved course leads with booking; a played one with your rating). Primary actions: Book (only
-when booking channels exist; scrolls to the partner links), Save, Log play.
+saved course leads with booking; a played one with your rating).
+
+Above those sections, every course page shows the same three blocks (decision 0005):
+- the primary actions **Save / Add to trip / Log play**;
+- **Explore the course**: derived stats and the primary "Open Course Atlas" button, or a
+  plain "not mapped yet" note;
+- **Plan your visit**: "Book a tee time" when partner channels exist (it scrolls to the partner
+  links), plus directions, website, call and compare.
+
+"About the course" marks each derived fact *estimated* (or *open data*). **Add to trip**
+(`ui/AddToTripSheet`) appends the course to a trip's last day or starts a new trip. It is a
+plain edit with no AI call.
+
+**Design tokens** (decision 0005):
+- page padding 20, section spacing 28;
+- card radius 12, control radius 10, chip and sheet radius 16;
+- primary buttons 48–50 high;
+- screen title 28/700, section heading 20/600 sentence case;
+- warm off-white background with borderless cards.
 
 New/changed screens: course page sections (preview hero, DNA, conditions, summary, booking,
 holes list); `course/[slug]/holes` (viewer + hole strip + hole facts + rating + photo button);
@@ -360,11 +383,19 @@ the full nationwide `places.json`.
 
 ## 6.1 Pin tags (pins.json) for the new map filters
 
-`etl pins` emits these extra tags (the golf config's `pinFilters` use the same keys):
-style `parkland`, `links` (plus the existing `desert`, `coastal`, `mountain`) from `attrs.dna.style`;
-difficulty `easy`, `moderate`, `hard` from `attrs.dna.difficulty`; price `price1`..`price4` from
-`attrs.greenFeeBand` (`$`..`$$$$`). Drive time is filtered on-device from the user's location
-(estimate formula in §4.8), not a tag.
+`etl pins` emits these tags (the golf config's `pinFilters` use the same keys):
+- **Setting** (facts from geometry, decision 0005): `near-coast` (within 3 km of an OSM
+  coastline), `arid` (desert climate), `wooded`, `open`.
+- **Style**: `parkland`, `links`, `desert`, `coastal`, `mountain`, taken only from
+  `attrs.dna.style`.
+- **Difficulty**: `easy`, `moderate`, `hard` from `attrs.dna.difficulty`.
+- **Price**: `price1`..`price4` from `attrs.greenFeeBand` (`$`..`$$$$`).
+
+Drive time is filtered on-device from the user's location (estimate formula in §4.8), not a tag.
+
+Pins built before DNA carry the V1 setting keys (`coastal`, `desert`, `mountain`). The app
+translates them on load (`apps/mobile/src/lib/pins.ts`) until pins.json is regenerated. Filters
+with zero matching pins are hidden.
 
 ## 7. Secrets / env (never in the app bundle)
 

@@ -14,7 +14,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
 import { getSupabase } from "../lib/supabase";
 import { isBackendConfigured } from "../lib/env";
-import { colors, spacing, type } from "../ui/theme";
+import { colors, spacing, type, radii } from "../ui/theme";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useAuth } from "../providers/auth";
 
@@ -355,7 +355,7 @@ const styles = StyleSheet.create({
   introButton: {
     marginHorizontal: spacing.lg,
     height: 50,
-    borderRadius: 4,
+    borderRadius: radii.card,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.primary,
@@ -374,7 +374,7 @@ const styles = StyleSheet.create({
     height: 48,
     borderWidth: 1,
     borderColor: "#DADAD6",
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: spacing.md,
     marginBottom: spacing.sm,
     backgroundColor: colors.surface,
@@ -383,7 +383,7 @@ const styles = StyleSheet.create({
   button: {
     width: "100%",
     height: 48,
-    borderRadius: 3,
+    borderRadius: radii.control,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.primary,

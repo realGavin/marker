@@ -5,7 +5,7 @@ import { Stack, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
 import { usePurchases } from "../providers/purchases";
-import { colors, spacing, type } from "../ui/theme";
+import { colors, spacing, type, radii } from "../ui/theme";
 
 const PERKS: Array<{ icon: string; text: string }> = [
   { icon: "list", text: "Unlimited personal lists" },
@@ -136,7 +136,7 @@ const styles = StyleSheet.create({
   close: { position: "absolute", top: spacing.md, right: spacing.md, zIndex: 1 },
   perkRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.sm },
   planButton: {
-    borderRadius: 4,
+    borderRadius: radii.card,
     borderWidth: 1.5,
     borderColor: colors.primary,
     padding: spacing.md,

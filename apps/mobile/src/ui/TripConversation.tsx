@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { colors, spacing, type } from "./theme";
+import { colors, spacing, type, radii } from "./theme";
 import { useRefineTripPlan, useUndoTripPlan, type TripItinerary } from "../lib/data";
 
 interface LogLine {
@@ -217,7 +217,7 @@ const styles = StyleSheet.create({
     flex: 1,
     borderWidth: 1,
     borderColor: "#DADAD6",
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
     backgroundColor: colors.surface,

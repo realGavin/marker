@@ -14,7 +14,7 @@ import {
 import { Stack, useLocalSearchParams } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../../skin";
-import { colors, spacing, type, radii } from "../../ui/theme";
+import { BUTTON_H, colors, spacing, type, radii } from "../../ui/theme";
 import { ScoreRow, scoreColor, dominantBucket, conditionBreakdownLabel } from "../../ui/ConditionScore";
 import * as Haptics from "expo-haptics";
 import {
@@ -55,6 +55,9 @@ import { pins } from "../../lib/pins";
 import { bookingLinks, useBookingChannels } from "../../lib/booking";
 import { useRequireSignIn } from "../../providers/auth";
 import { SaveSheet } from "../../ui/SaveSheet";
+import { AddToTripSheet } from "../../ui/AddToTripSheet";
+import { isViewerConfigured } from "../../lib/viewer";
+import { useCourseHoles } from "../../lib/holes";
 
 /** Rating stored as 0–20 (half steps); shown as 0–10. */
 const shownRating = (r: number) => (r / 2).toFixed(r % 2 ? 1 : 0);
@@ -98,6 +101,10 @@ export default function PlaceScreen() {
   const { data: bookingRows } = useBookingChannels(place?.id);
   const canBook = bookingLinks(bookingRows).length > 0;
   const scrollRef = useRef<ScrollView>(null);
+  const [titleInHeader, setTitleInHeader] = useState(false);
+  const [tripOpen, setTripOpen] = useState(false);
+  const { data: holes } = useCourseHoles(place?.id);
+  const holeCount = holes?.length ?? 0;
   const sectionY = useRef<Record<string, number>>({});
   const { data: visitTimes } = useVisitTimes();
   const addVisitTime = useAddVisitTime();
@@ -156,9 +163,9 @@ export default function PlaceScreen() {
     .filter((f): f is ClusterFact => f.cluster !== undefined)
     .slice(0, CLUSTER_MAX);
   const rowFacts = facts.filter((f) => f.cluster === undefined);
+  const derivedStats = clusterFacts.filter((f) => f.derived).map((f) => f.label);
   const settingChips = skin.settingChips?.(place.attrs) ?? [];
   // Anything the skin flagged as computed from open data — including the chips.
-  const showDataFootnote = facts.some((f) => f.derived) || settingChips.length > 0;
   const website = (place.attrs as { website?: string } | null)?.website;
   const location = [place.city, place.region].filter(Boolean).join(", ");
   // Coordinates come from the bundled pin directory (same offline dataset
@@ -228,6 +235,11 @@ export default function PlaceScreen() {
       { placeId: place.id, status: "visited", rating, note: note || null },
       { onSuccess: () => rating == null && setPostVisitOpen(true) },
     );
+  };
+
+  const openAddToTrip = () => {
+    if (!requireSignIn("Sign in to add courses to your trips.")) return;
+    setTripOpen(true);
   };
 
   const openSave = () => {
@@ -355,29 +367,22 @@ export default function PlaceScreen() {
         </View>
       ) : null,
     facts:
-      facts.length > 0 ? (
+      rowFacts.length > 0 || settingChips.length > 0 ? (
         <View style={styles.card}>
-          {/* instrument strip: whichever facts the skin gave a cluster payload */}
-          {clusterFacts.length > 0 && (
-            <View style={styles.instrumentRow}>
-              {clusterFacts.map((f, i, arr) => (
-                <View key={f.label} style={[styles.instrument, i < arr.length - 1 && styles.instrumentDivider]}>
-                  <Text style={type.numeral}>{f.cluster.numeral}</Text>
-                  <Text style={type.label}>{f.cluster.unit}</Text>
-                </View>
-              ))}
-            </View>
-          )}
+          <Text style={[type.heading, { marginBottom: spacing.xs }]}>About the course</Text>
           {rowFacts.map((f) => (
             <View key={f.label} style={styles.factRow}>
               <Text style={[type.label, { width: 100 }]}>{f.label}</Text>
-              <Text style={type.body}>{f.value}</Text>
+              <Text style={[type.body, { flex: 1 }]}>{f.value}</Text>
+              {f.derived && <Text style={styles.estTag}>estimated</Text>}
             </View>
           ))}
-          {showDataFootnote && (
-            <Text style={[type.caption, { fontSize: 10, marginTop: spacing.sm }]}>
-              Some facts are derived from open map and climate data.
-            </Text>
+          {settingChips.length > 0 && (
+            <View style={styles.factRow}>
+              <Text style={[type.label, { width: 100 }]}>Setting</Text>
+              <Text style={[type.body, { flex: 1 }]}>{settingChips.join(" · ")}</Text>
+              <Text style={styles.estTag}>open data</Text>
+            </View>
           )}
         </View>
       ) : null,
@@ -418,11 +423,16 @@ export default function PlaceScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: place.name, headerBackTitle: "Back" }} />
+      <Stack.Screen options={{ title: titleInHeader ? place.name : "", headerBackTitle: "Back" }} />
       <ScrollView
         ref={scrollRef}
         style={styles.container}
-        contentContainerStyle={{ padding: spacing.md, paddingBottom: spacing.xl * 2 }}
+        contentContainerStyle={{ padding: spacing.page, paddingTop: spacing.sm, paddingBottom: spacing.xl * 2 }}
+        scrollEventThrottle={32}
+        onScroll={(e) => {
+          const past = e.nativeEvent.contentOffset.y > 240;
+          if (past !== titleInHeader) setTitleInHeader(past);
+        }}
       >
         <PreviewHero placeId={place.id} slug={place.slug} onWalk={openHoles} />
         <Text style={type.title}>{place.name}</Text>
@@ -435,17 +445,15 @@ export default function PlaceScreen() {
           </View>
         )}
 
-        {/* Primary actions: book (partner link-out), save, log a play. */}
+        {/* Primary actions: research first — save it, put it on a trip, log a play. */}
         <View style={styles.statusRow}>
-          {canBook && (
-            <Pressable style={[styles.statusButton, styles.statusActive]} onPress={() => scrollTo("booking")}>
-              <Ionicons name="calendar-outline" size={18} color="#FFF" />
-              <Text style={[styles.statusText, { color: "#FFF" }]}>Book</Text>
-            </Pressable>
-          )}
           <Pressable style={[styles.statusButton, saved && styles.statusActiveWant]} onPress={openSave}>
             <Ionicons name={saved ? "bookmark" : "bookmark-outline"} size={18} color={saved ? "#FFF" : colors.accent} />
             <Text style={[styles.statusText, { color: saved ? "#FFF" : colors.accent }]}>{saved ? "Saved" : "Save"}</Text>
+          </Pressable>
+          <Pressable style={styles.statusButton} onPress={openAddToTrip}>
+            <Ionicons name="trail-sign-outline" size={18} color={colors.primary} />
+            <Text style={styles.statusText}>Add to trip</Text>
           </Pressable>
           <Pressable
             style={[styles.statusButton, status === "visited" && styles.statusActive]}
@@ -463,40 +471,65 @@ export default function PlaceScreen() {
           </Pressable>
         </View>
 
-        {quickActions.length > 0 && (
+        {/* Course Atlas: the research entry point, with what we know and what's estimated. */}
+        <View style={styles.card}>
+          <Text style={type.heading}>Explore the course</Text>
+          {clusterFacts.length > 0 && (
+            <View style={styles.instrumentRow}>
+              {clusterFacts.map((f, i, arr) => (
+                <View key={f.label} style={[styles.instrument, i < arr.length - 1 && styles.instrumentDivider]}>
+                  <Text style={type.numeral}>{f.cluster.numeral}</Text>
+                  <Text style={type.label}>{f.cluster.unit}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+          {derivedStats.length > 0 && (
+            <Text style={[type.caption, { marginTop: spacing.xs }]}>
+              {derivedStats.join(", ")} derived from open map and elevation data.
+            </Text>
+          )}
+          {holeCount > 0 ? (
+            <Pressable style={[styles.primaryButton, { marginTop: spacing.md }]} onPress={() => openHoles()}>
+              <Ionicons name="cube-outline" size={18} color="#FFF" />
+              <Text style={styles.primaryButtonText}>Open Course Atlas</Text>
+              <Text style={styles.primaryButtonMeta}>{holeCount} holes{isViewerConfigured ? " · 3D" : ""}</Text>
+            </Pressable>
+          ) : (
+            <Text style={[type.caption, { marginTop: spacing.sm }]}>
+              Hole-by-hole maps aren't available for this course yet.
+            </Text>
+          )}
+        </View>
+
+        {/* Plan your visit: booking is always a partner link-out. */}
+        <View style={styles.card}>
+          <Text style={type.heading}>Plan your visit</Text>
+          {canBook && (
+            <Pressable style={[styles.primaryButton, { marginTop: spacing.sm }]} onPress={() => scrollTo("booking")}>
+              <Ionicons name="calendar-outline" size={18} color="#FFF" />
+              <Text style={styles.primaryButtonText}>Book a tee time</Text>
+              <Text style={styles.primaryButtonMeta}>on a partner site</Text>
+            </Pressable>
+          )}
           <View style={styles.quickActionsRow}>
-            {quickActions.map((action, i, arr) => (
-              <Pressable
-                key={action.key}
-                style={[styles.quickAction, i < arr.length - 1 && styles.quickActionDivider]}
-                onPress={() => Linking.openURL(action.href).catch(() => {})}
-              >
-                <Ionicons name={action.icon as never} size={21} color={colors.primary} />
-                <Text style={type.label} numberOfLines={1}>
+            {quickActions.map((action) => (
+              <Pressable key={action.key} style={styles.quickAction} onPress={() => Linking.openURL(action.href).catch(() => {})}>
+                <Ionicons name={action.icon as never} size={20} color={colors.primary} />
+                <Text style={styles.quickActionText} numberOfLines={1}>
                   {action.label}
                 </Text>
               </Pressable>
             ))}
+            <Pressable
+              style={styles.quickAction}
+              onPress={() => router.push(`/compare?slugs=${encodeURIComponent(place.slug)}`)}
+            >
+              <Ionicons name="git-compare-outline" size={20} color={colors.primary} />
+              <Text style={styles.quickActionText}>Compare</Text>
+            </Pressable>
           </View>
-        )}
-
-        {settingChips.length > 0 && (
-          <View style={styles.chipRow}>
-            {settingChips.map((chip) => (
-              <View key={chip} style={styles.chip}>
-                <Text style={[type.label, { color: colors.textPrimary }]}>{chip}</Text>
-              </View>
-            ))}
-          </View>
-        )}
-
-        <Pressable
-          style={styles.addToList}
-          onPress={() => router.push(`/compare?slugs=${encodeURIComponent(place.slug)}`)}
-        >
-          <Ionicons name="git-compare-outline" size={18} color={colors.primary} />
-          <Text style={styles.addToListText}>Compare with other courses</Text>
-        </Pressable>
+        </View>
 
         {ORDER[relationship].map((id) =>
           sections[id] ? (
@@ -518,6 +551,7 @@ export default function PlaceScreen() {
         onClose={() => setPostVisitOpen(false)}
       />
       <SaveSheet visible={saveOpen} placeId={place.id} placeName={place.name} onClose={() => setSaveOpen(false)} />
+      <AddToTripSheet visible={tripOpen} place={place} onClose={() => setTripOpen(false)} />
     </>
   );
 }
@@ -777,7 +811,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     paddingVertical: 6,
     paddingHorizontal: spacing.sm,
-    borderRadius: 4,
+    borderRadius: radii.card,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.hairline,
@@ -786,8 +820,8 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: "row",
     gap: spacing.xs,
-    height: 44,
-    borderRadius: 3,
+    height: 48,
+    borderRadius: radii.control,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,
@@ -799,11 +833,8 @@ const styles = StyleSheet.create({
   statusText: { fontSize: 15, fontWeight: "600", color: colors.primary },
   quickActionsRow: {
     flexDirection: "row",
+    gap: spacing.sm,
     marginTop: spacing.sm,
-    backgroundColor: colors.surface,
-    borderRadius: radii.card,
-    borderWidth: 1,
-    borderColor: colors.hairline,
   },
   quickAction: {
     flex: 1,
@@ -811,20 +842,35 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 4,
     paddingVertical: spacing.sm,
+    borderRadius: radii.control,
+    backgroundColor: colors.background,
   },
-  quickActionDivider: { borderRightWidth: 1, borderRightColor: colors.hairline },
+  quickActionText: { fontSize: 12, fontWeight: "500", color: colors.textPrimary },
+  primaryButton: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    height: BUTTON_H,
+    borderRadius: radii.control,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.primary,
+    marginTop: spacing.sm,
+  },
+  primaryButtonText: { color: "#FFFFFF", fontSize: 16, fontWeight: "700" },
+  primaryButtonMeta: { color: "#FFFFFF", opacity: 0.7, fontSize: 12 },
+  estTag: { fontSize: 10, letterSpacing: 0.6, color: colors.textSecondary, textTransform: "uppercase", marginLeft: 6 },
   ratingRow: { flexDirection: "row", gap: 4, marginVertical: spacing.sm },
   noteInput: {
     marginTop: spacing.sm,
     minHeight: 60,
     borderWidth: 1,
     borderColor: "#DADAD6",
-    borderRadius: 3,
+    borderRadius: radii.control,
     padding: spacing.sm,
     color: colors.textPrimary,
     backgroundColor: colors.background,
   },
-  card: { backgroundColor: colors.surface, borderRadius: 4, padding: spacing.md, marginTop: spacing.md },
+  card: { backgroundColor: colors.surface, borderRadius: radii.card, padding: spacing.md, marginTop: spacing.md },
   addToList: {
     flexDirection: "row",
     alignItems: "center",
@@ -872,7 +918,7 @@ const styles = StyleSheet.create({
   button: {
     marginTop: spacing.md,
     height: 48,
-    borderRadius: 3,
+    borderRadius: radii.control,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.primary,

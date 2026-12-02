@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { skin } from "../../skin";
-import { colors, spacing, type } from "../../ui/theme";
+import { colors, spacing, type, radii } from "../../ui/theme";
 import { useAuth } from "../../providers/auth";
 import { useLists, useMyLogs } from "../../lib/data";
 import { CourseCollection } from "../../ui/CourseCollection";
@@ -79,7 +79,7 @@ export default function MyGolfScreen() {
             accessibilityRole="tab"
             accessibilityState={{ selected: pane === p.key }}
           >
-            <Text style={[styles.segmentText, pane === p.key && { color: "#FFF" }]} numberOfLines={1}>
+            <Text style={[styles.segmentText, pane === p.key && { color: colors.textPrimary }]} numberOfLines={1}>
               {p.label}
             </Text>
           </Pressable>
@@ -100,23 +100,33 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   footprint: {
     flexDirection: "row",
-    marginHorizontal: spacing.md,
+    marginHorizontal: spacing.page,
     marginTop: spacing.sm,
     backgroundColor: colors.surface,
-    borderRadius: 4,
+    borderRadius: radii.card,
     paddingVertical: spacing.md,
   },
   stat: { flex: 1, alignItems: "center", gap: 2 },
   statDivider: { borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.hairline },
+  // Compact segmented control (design tokens, decision 0005): quiet track,
+  // selected segment raised on white — not a solid brand-colour bar.
   segment: {
     flexDirection: "row",
-    margin: spacing.md,
-    marginBottom: 0,
-    backgroundColor: colors.surface,
-    borderRadius: 3,
-    padding: 3,
+    marginHorizontal: spacing.page,
+    marginTop: spacing.xs,
+    marginBottom: spacing.sm,
+    backgroundColor: colors.hairline,
+    borderRadius: radii.control,
+    padding: 2,
   },
-  segmentButton: { flex: 1, height: 36, borderRadius: 3, alignItems: "center", justifyContent: "center" },
-  segmentActive: { backgroundColor: colors.primary },
-  segmentText: { fontSize: 13, fontWeight: "600", color: colors.textPrimary },
+  segmentButton: { flex: 1, height: 32, borderRadius: radii.control - 2, alignItems: "center", justifyContent: "center" },
+  segmentActive: {
+    backgroundColor: colors.surface,
+    shadowColor: "#000",
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
+  segmentText: { fontSize: 14, fontWeight: "600", color: colors.textSecondary },
 });

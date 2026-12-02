@@ -5,7 +5,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
 import { pins } from "../lib/pins";
 import type { MyLog } from "../lib/data";
-import { colors, spacing } from "./theme";
+import { colors, spacing, radii } from "./theme";
 
 /**
  * The shareable "my map" card. The dot-field background is every place in the
@@ -141,7 +141,7 @@ const styles = StyleSheet.create({
   card: {
     width: CARD_W + spacing.lg * 2,
     backgroundColor: "#141414",
-    borderRadius: 4,
+    borderRadius: radii.card,
     padding: spacing.lg,
     alignSelf: "center",
   },

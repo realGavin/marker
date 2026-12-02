@@ -12,10 +12,10 @@ import * as Location from "expo-location";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
-import { colors, spacing, type } from "./theme";
+import { colors, spacing, type, radii } from "./theme";
 import { scoreColor } from "./ConditionScore";
 import { buildMapStyle } from "../lib/map-style";
-import { formatRating, pins, pinsGeoJSON, searchAll, toGeoJSON, type Pin, type SearchResult } from "../lib/pins";
+import { formatRating, pins, pinsGeoJSON, searchAll, countByTag, toGeoJSON, type Pin, type SearchResult } from "../lib/pins";
 import {
   useMyLogs,
   useProfile,
@@ -85,7 +85,7 @@ function regionCenter(region: string | null | undefined): { center: [number, num
 export type ExploreFocusRequest =
   | { kind: "place"; slug: string }
   | { kind: "point"; lng: number; lat: number; zoom: number }
-  | { kind: "tag"; key: string };
+  | { kind: "tag"; key: string; lng?: number; lat?: number; zoom?: number };
 export type ExploreFocus = ExploreFocusRequest & { nonce: number };
 
 /**
@@ -108,6 +108,8 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
   const initialView = useMemo(() => {
     const f = initialFocus.current;
     if (f?.kind === "point") return { center: [f.lng, f.lat] as [number, number], zoom: f.zoom };
+    if (f?.kind === "tag" && f.lng != null && f.lat != null)
+      return { center: [f.lng, f.lat] as [number, number], zoom: f.zoom ?? 7 };
     if (f?.kind === "place") {
       const p = pins.find((x) => x.slug === f.slug);
       if (p) return { center: [p.lng, p.lat] as [number, number], zoom: 13 };
@@ -229,6 +231,8 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
     if (focus.kind === "tag") {
       setSelected(new Set([focus.key]));
       setOpenGroup(null);
+      if (focus.lng != null && focus.lat != null && initialFocus.current !== focus)
+        camera.current?.flyTo({ center: [focus.lng, focus.lat], zoom: focus.zoom ?? 7, duration: 800 });
       return;
     }
     if (focus.kind === "place") {
@@ -260,11 +264,15 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
           },
         ]
       : []),
-    ...skin.pinFilterGroups.map((g) => ({
-      key: g.key,
-      label: g.label,
-      options: skin.pinFilters.filter((f) => f.group === g.key),
-    })),
+    // Only filters that match at least one course (e.g. DNA style, difficulty
+    // and green-fee bands appear once the data carries them).
+    ...skin.pinFilterGroups
+      .map((g) => ({
+        key: g.key,
+        label: g.label,
+        options: skin.pinFilters.filter((f) => f.group === g.key && (countByTag[f.key] ?? 0) > 0),
+      }))
+      .filter((g) => g.options.length > 0),
   ];
 
   const groupCount = (g: (typeof filterGroups)[number]) =>
@@ -796,7 +804,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing.sm,
     backgroundColor: colors.surface,
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: spacing.md,
     height: 44,
     borderWidth: 1,
@@ -808,7 +816,7 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: spacing.md,
     height: 32,
-    borderRadius: 4,
+    borderRadius: radii.card,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.surface,
@@ -820,7 +828,7 @@ const styles = StyleSheet.create({
   filterMenu: {
     marginTop: spacing.xs,
     backgroundColor: colors.surface,
-    borderRadius: 4,
+    borderRadius: radii.card,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderWidth: 1,
@@ -844,7 +852,7 @@ const styles = StyleSheet.create({
   results: {
     marginTop: spacing.xs,
     backgroundColor: colors.surface,
-    borderRadius: 3,
+    borderRadius: radii.control,
     maxHeight: 280,
   },
   resultRow: {
@@ -873,7 +881,7 @@ const styles = StyleSheet.create({
     right: spacing.md,
     bottom: spacing.lg,
     backgroundColor: colors.surface,
-    borderRadius: 4,
+    borderRadius: radii.card,
     padding: spacing.md,
     borderWidth: 1,
     borderColor: colors.hairline,
@@ -883,7 +891,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 6,
     height: 42,
-    borderRadius: 3,
+    borderRadius: radii.control,
     borderWidth: 1.5,
     borderColor: colors.primary,
     alignItems: "center",
@@ -895,7 +903,7 @@ const styles = StyleSheet.create({
   previewWant: {
     width: 46,
     height: 42,
-    borderRadius: 3,
+    borderRadius: radii.control,
     borderWidth: 1.5,
     borderColor: colors.accent,
     alignItems: "center",
@@ -912,7 +920,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     paddingHorizontal: spacing.md,
-    borderRadius: 4,
+    borderRadius: radii.card,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.hairline,
@@ -924,7 +932,7 @@ const styles = StyleSheet.create({
     bottom: spacing.lg + 110,
     width: 48,
     height: 48,
-    borderRadius: 4,
+    borderRadius: radii.card,
     backgroundColor: colors.surface,
     alignItems: "center",
     justifyContent: "center",
