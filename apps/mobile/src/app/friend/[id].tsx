@@ -1,5 +1,7 @@
+import { useHeaderHeight } from "expo-router/react-navigation";
 import React, { useMemo } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Text } from "../../ui/Typography";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { colors, spacing, type, radii } from "../../ui/theme";
@@ -28,6 +30,7 @@ import { ShareCard } from "../../ui/ShareCard";
  * fail "soft" into a misleading number.
  */
 export default function FriendProfileScreen() {
+  const headerHeight = useHeaderHeight();
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { session } = useAuth();
@@ -132,9 +135,9 @@ export default function FriendProfileScreen() {
   return (
     <>
       <Stack.Screen options={{ title: "", headerBackTitle: "Back" }} />
-      <ScrollView
+      <ScrollView contentInsetAdjustmentBehavior="never"
         style={{ backgroundColor: colors.background }}
-        contentContainerStyle={{ padding: spacing.md, paddingBottom: spacing.xl * 2 }}
+        contentContainerStyle={{ padding: spacing.md, paddingTop: headerHeight + spacing.md, paddingBottom: spacing.xl * 2 }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
           <Text style={[type.heading, { flexShrink: 1 }]} numberOfLines={1}>

@@ -4,16 +4,15 @@
  * is standing near a tee box. Never shows a distance.
  */
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
+import { Text } from "./Typography";
 import { useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { TAB_DOCK_HEIGHT, useTabDockBottom } from "./EditorialChrome";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { colors, radii, spacing, type } from "./theme";
 import { setTeePhotoPromptOptIn, useTeePhotoPrompt } from "../lib/tee-photo-prompt";
 import { useMyLogs } from "../lib/data";
 import { useAuth } from "../providers/auth";
-
-const TAB_BAR_H = 49;
 
 const ordinal = (n: number) => {
   const s = ["th", "st", "nd", "rd"];
@@ -23,12 +22,11 @@ const ordinal = (n: number) => {
 
 export function TeePhotoBanner() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const { data: logs } = useMyLogs();
   // holes_near is for signed-in golfers only, and a guest has no photos to add.
   const { session } = useAuth();
   const { optIn, prompt, dismiss } = useTeePhotoPrompt(!!session);
-  const bottom = insets.bottom + TAB_BAR_H + spacing.sm;
+  const bottom = useTabDockBottom() + TAB_DOCK_HEIGHT + spacing.sm;
 
   // Ask once, and only once the golfer has logged at least one course — an
   // engaged golfer, not someone on their first minute in the app.

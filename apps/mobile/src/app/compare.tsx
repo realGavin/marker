@@ -4,6 +4,7 @@
  * estimated drive. Reuses existing data only — no new tables. Courses are
  * passed as `?slugs=a,b,c` and can be added from saved courses or search.
  */
+import { useHeaderHeight } from "expo-router/react-navigation";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   FlatList,
@@ -11,11 +12,10 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
   useWindowDimensions,
 } from "react-native";
+import { Text, TextInput } from "../ui/Typography";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import * as Location from "expo-location";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -63,6 +63,7 @@ const ROWS: Array<{ key: RowKey; label: string }> = [
 ];
 
 export default function CompareScreen() {
+  const headerHeight = useHeaderHeight();
   const { slugs: slugsParam } = useLocalSearchParams<{ slugs?: string }>();
   const { width } = useWindowDimensions();
   const [slugs, setSlugs] = useState<string[]>(() =>
@@ -102,7 +103,7 @@ export default function CompareScreen() {
   return (
     <>
       <Stack.Screen options={{ title: "Compare", headerBackTitle: "Back" }} />
-      <ScrollView style={styles.container} contentContainerStyle={{ padding: spacing.md, paddingBottom: spacing.xl * 2 }}>
+      <ScrollView contentInsetAdjustmentBehavior="never" style={styles.container} contentContainerStyle={{ padding: spacing.md, paddingTop: headerHeight + spacing.md, paddingBottom: spacing.xl * 2 }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           <View style={styles.table}>
             <View style={{ width: LABEL_W }}>

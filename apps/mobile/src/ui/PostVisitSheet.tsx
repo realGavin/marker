@@ -9,31 +9,31 @@ import {
   ScrollView,
   StyleSheet,
   Switch,
-  Text,
-  TextInput,
   View,
   useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Text, TextInput } from "./Typography";
+import { EditorialGlass } from "./EditorialChrome";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Haptics from "expo-haptics";
 import { skin } from "../skin";
-import { colors, radii, spacing, type } from "./theme";
+import { colors, radii, spacing, tripColors, type } from "./theme";
 import { ScoreRow } from "./ConditionScore";
 import { useMyLogs, useReportCondition, useUpsertLog, type ConditionScore } from "../lib/data";
 import { useNotePublic, useSetNotePublic } from "../lib/notes";
 
 /**
- * "Share my note in the course summary" switch row (architecture §4.6,
+ * "Share note anonymously" switch row (architecture §4.6,
  * `place_logs.note_public`). Controlled; callers decide when to write.
  */
-export function NotePublicToggle({ value, onChange }: { value: boolean; onChange: (next: boolean) => void }) {
+function NotePublicToggle({ value, onChange }: { value: boolean; onChange: (next: boolean) => void }) {
   return (
     <View style={styles.toggleRow}>
       <View style={{ flex: 1 }}>
-        <Text style={type.body}>Share my note in the course summary</Text>
+        <Text style={type.body}>Share note anonymously</Text>
         <Text style={type.caption}>
-          Your round note — never your name — can help write this course's AI summary for other golfers. Off by
-          default; turn it off any time.
+          Let Marker use your note in the public course summary.
         </Text>
       </View>
       <Switch value={value} onValueChange={onChange} trackColor={{ false: "#DADAD6", true: colors.accentFill }} thumbColor="#FFF" />
@@ -41,12 +41,11 @@ export function NotePublicToggle({ value, onChange }: { value: boolean; onChange
   );
 }
 
-const STAR_SIZE = 32;
+const STAR_SIZE = 44;
 const STAR_HALF = STAR_SIZE / 2;
 /** 5 glyphs standing in for the same 10 discrete values the old 10-star row offered. */
 const STAR_COUNT = 5;
-
-const capitalize = (s: string) => (s.length ? s[0]!.toUpperCase() + s.slice(1) : s);
+const SHEET_RADIUS = 28;
 
 /**
  * 5 stars, half-step taps. Backs the SAME 0-20 half-step storage scale the
@@ -60,7 +59,7 @@ const capitalize = (s: string) => (s.length ? s[0]!.toUpperCase() + s.slice(1) :
  * Ionicons glyph renders its own touchable text node smaller than the
  * Pressable around it, so `locationX` resolves against whichever frame the
  * tap landed in and the effective "half" boundary drifted well off 50%.
- * Instead each star is two absolutely-positioned, exactly-16pt-wide
+ * Instead each star is two absolutely-positioned, equal-width
  * Pressables (left = half value, right = full value) stacked over a single
  * `pointerEvents="none"` glyph that only ever renders, never receives
  * touches. The boundary between left/right is therefore always exactly
@@ -88,17 +87,19 @@ export function StarRating({
         const iconName = filled ? "star" : halfFilled ? "star-half" : "star-outline";
         return (
           <View key={star} style={styles.starWrap}>
-            <Ionicons name={iconName} size={26} color={colors.accent} pointerEvents="none" />
+            <Ionicons name={iconName} size={27} color={colors.accent} pointerEvents="none" />
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${star - 0.5} out of 10`}
+              accessibilityLabel={`${halfValue / 2} out of 10`}
+              accessibilityState={{ selected: value === halfValue }}
               hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
               style={[styles.starHitZone, { left: 0 }]}
               onPress={() => onChange(value === halfValue ? null : halfValue)}
             />
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${star} out of 5`}
+              accessibilityLabel={`${fullValue / 2} out of 10`}
+              accessibilityState={{ selected: value === fullValue }}
               hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
               style={[styles.starHitZone, { left: STAR_HALF }]}
               onPress={() => onChange(value === fullValue ? null : fullValue)}
@@ -110,201 +111,184 @@ export function StarRating({
   );
 }
 
-/**
- * One-tap capture shown right after a place is marked visited, if it has no
- * rating yet. Dismissable without saving anything — the visited log write
- * already happened before this ever opens.
- *
- * `note` should be the place's existing note (or null if none), so this
- * sheet's rating-only save doesn't blank it out — useUpsertLog does a
- * full-row upsert, so whatever we send here replaces the stored note. If a
- * caller omits the prop, we defensively fall back to whatever's already on
- * record via useMyLogs() instead of writing null, so a forgetful call site
- * can never silently wipe a user's note.
- */
 export function PostVisitSheet({
-  visible,
   placeId,
-  note,
+  courseName,
+  logOnSave = false,
   onClose,
 }: {
-  visible: boolean;
   placeId: string;
-  note?: string | null;
+  courseName: string;
+  logOnSave?: boolean;
   onClose: () => void;
 }) {
   const upsertLog = useUpsertLog();
   const reportCondition = useReportCondition();
   const { data: notePublic } = useNotePublic(placeId);
   const setNotePublic = useSetNotePublic();
-  const [sharePublic, setSharePublic] = useState(false);
   const { data: myLogs } = useMyLogs();
-  const existingNote = myLogs?.find((l) => l.place_id === placeId)?.note ?? null;
-  const noteToSave = note !== undefined ? note : existingNote;
-  const { height: windowHeight } = useWindowDimensions();
-  const [rating, setRating] = useState<number | null>(null);
+  const log = myLogs?.find((entry) => entry.place_id === placeId);
+  const { height } = useWindowDimensions();
+  const { bottom } = useSafeAreaInsets();
+  const [draftRating, setDraftRating] = useState<number | null>();
+  const [draftNote, setDraftNote] = useState<string>();
+  const [draftSharing, setDraftSharing] = useState<boolean>();
+  const [details, setDetails] = useState<"note" | "conditions" | null>(null);
   const [scores, setScores] = useState<Record<string, ConditionScore | undefined>>({});
   const [conditionNote, setConditionNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
 
-  useEffect(() => {
-    if (visible) {
-      setRating(null);
-      setScores({});
-      setConditionNote("");
-    }
-  }, [visible]);
-
-  // Seed the switch from the stored flag each time the sheet opens.
-  useEffect(() => {
-    if (visible) setSharePublic(notePublic === true);
-  }, [visible, notePublic]);
-
-  useEffect(() => {
-    const willShow = Keyboard.addListener("keyboardWillShow", () => setKeyboardVisible(true));
-    const didShow = Keyboard.addListener("keyboardDidShow", () => setKeyboardVisible(true));
-    const willHide = Keyboard.addListener("keyboardWillHide", () => setKeyboardVisible(false));
-    const didHide = Keyboard.addListener("keyboardDidHide", () => setKeyboardVisible(false));
-    return () => {
-      willShow.remove();
-      didShow.remove();
-      willHide.remove();
-      didHide.remove();
-    };
-  }, []);
-
-  if (!visible) return null;
-
-  const setScore = (kind: string, next: ConditionScore | undefined) =>
-    setScores((prev) => ({ ...prev, [kind]: next }));
-
-  const touchedEntries = Object.entries(scores).filter(
+  const savedRating = log?.rating ?? null;
+  const rating = draftRating === undefined ? savedRating : draftRating;
+  const note = draftNote ?? log?.note ?? "";
+  const sharePublic = draftSharing ?? notePublic === true;
+  const ratingChanged = draftRating !== undefined && draftRating !== savedRating;
+  const noteChanged = draftNote !== undefined && draftNote !== (log?.note ?? "");
+  const sharingChanged = draftSharing !== undefined && draftSharing !== (notePublic === true);
+  const reports = Object.entries(scores).filter(
     (entry): entry is [string, ConditionScore] => entry[1] !== undefined,
   );
-  // A shared note field can only honestly attach to ONE aspect's public
-  // report — sending the same text to every scored aspect lets one note
-  // (e.g. "bunkers haven't been raked") get attributed to an unrelated,
-  // contradicting aspect (the note would show under "Greens · 4 good"). So it
-  // only ever rides along when exactly one aspect was scored.
-  const singleAspectKind = touchedEntries.length === 1 ? touchedEntries[0][0] : null;
-  const singleAspectLabel = singleAspectKind
-    ? (skin.conditionKinds.find((k) => k.key === singleAspectKind)?.label ?? singleAspectKind)
-    : null;
+  const canSave = logOnSave ? rating != null : ratingChanged || noteChanged || sharingChanged || reports.length > 0;
+
+  useEffect(() => {
+    const subscriptions = [
+      Keyboard.addListener("keyboardWillShow", () => setKeyboardVisible(true)),
+      Keyboard.addListener("keyboardDidShow", () => setKeyboardVisible(true)),
+      Keyboard.addListener("keyboardWillHide", () => setKeyboardVisible(false)),
+      Keyboard.addListener("keyboardDidHide", () => setKeyboardVisible(false)),
+    ];
+    return () => subscriptions.forEach((subscription) => subscription.remove());
+  }, []);
 
   const save = async () => {
+    if (!canSave || saving) return;
     setSaving(true);
     try {
-      await upsertLog.mutateAsync({ placeId, status: "visited", rating, note: noteToSave });
+      if (logOnSave || ratingChanged || noteChanged) {
+        await upsertLog.mutateAsync({
+          placeId,
+          status: "visited",
+          rating: logOnSave || ratingChanged ? rating : undefined,
+          note: noteChanged ? note.trim() || null : undefined,
+        });
+      }
     } catch {
       setSaving(false);
-      Alert.alert("Couldn't save", "Please try again.");
+      Alert.alert("Couldn’t save", "Check your connection and try again.");
       return;
     }
 
-    // The row exists now, so the flag has something to land on. Best-effort:
-    // a failure leaves the previous (default private) value in place.
-    if (sharePublic !== (notePublic === true)) {
-      await setNotePublic.mutateAsync({ placeId, isPublic: sharePublic }).catch(() => {});
+    const changes: { label: string; result: Promise<unknown> }[] = reports.map(([kind, score]) => ({
+      label: skin.conditionKinds.find((condition) => condition.key === kind)?.label ?? kind,
+      result: reportCondition.mutateAsync({
+        placeId,
+        kind,
+        score,
+        // One note can be attributed to one condition.
+        note: reports.length === 1 ? conditionNote.trim() || null : null,
+      }),
+    }));
+    if (sharingChanged) {
+      changes.push({
+        label: "note-sharing preference",
+        result: setNotePublic.mutateAsync({ placeId, isPublic: sharePublic }),
+      });
     }
-
-    // The visit + rating are saved as of here, regardless of what happens
-    // below — condition reports are a separate, independently-idempotent
-    // write (see useReportCondition), so a partial failure past this point
-    // must never be described as nothing having saved.
-    let failedLabels: string[] = [];
-    if (touchedEntries.length > 0) {
-      // Concurrent, not sequential — N aspects shouldn't cost N round trips
-      // of latency. allSettled (not all) so one rejection can't hide the
-      // others' outcomes from the message below.
-      const results = await Promise.allSettled(
-        touchedEntries.map(([kind, score]) =>
-          reportCondition.mutateAsync({
-            placeId,
-            kind,
-            score,
-            note: touchedEntries.length === 1 ? conditionNote.trim() || null : null,
-          }),
-        ),
-      );
-      failedLabels = results
-        .map((r, i) => (r.status === "rejected" ? touchedEntries[i][0] : null))
-        .filter((k): k is string => k !== null)
-        .map((k) => skin.conditionKinds.find((c) => c.key === k)?.label ?? k);
-    }
-
+    const results = await Promise.allSettled(changes.map(({ result }) => result));
+    const failed = changes.filter((_, index) => results[index]?.status === "rejected").map(({ label }) => label);
     setSaving(false);
-    Haptics.notificationAsync(
-      failedLabels.length > 0
-        ? Haptics.NotificationFeedbackType.Warning
-        : Haptics.NotificationFeedbackType.Success,
-    ).catch(() => {});
+    Haptics.notificationAsync(failed.length ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success)
+      .catch(() => {});
     onClose();
-    if (failedLabels.length > 0) {
-      Alert.alert(
-        "Rating saved",
-        `Everything saved except: ${failedLabels.join(", ")}. You can report ${
-          failedLabels.length === 1 ? "it" : "them"
-        } again from the place page.`,
-      );
-    }
+    if (failed.length) Alert.alert("Some changes couldn’t be saved", failed.join(", "));
   };
 
-  const dismiss = () => (keyboardVisible ? Keyboard.dismiss() : onClose());
+  const close = () => {
+    if (!saving) onClose();
+  };
+  const toggle = (panel: "note" | "conditions") => {
+    Keyboard.dismiss();
+    setDetails((current) => current === panel ? null : panel);
+  };
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView style={styles.flexFill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <Pressable style={styles.backdrop} onPress={dismiss} />
-        <View style={[styles.sheet, { maxHeight: windowHeight * 0.85 }]}>
+    <Modal visible transparent animationType="slide" onRequestClose={close}>
+      <KeyboardAvoidingView style={styles.modal} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <Pressable
+          accessible={false}
+          style={styles.backdrop}
+          onPress={() => keyboardVisible ? Keyboard.dismiss() : close()}
+        />
+        <View
+          accessibilityViewIsModal
+          style={[styles.sheet, { maxHeight: height * 0.84, marginBottom: Math.max(bottom, spacing.sm) }]}
+        >
+          <EditorialGlass light radius={SHEET_RADIUS} />
           <View style={styles.header}>
-            <Text style={type.heading}>How was it?</Text>
-            <Pressable hitSlop={8} onPress={onClose}>
-              <Ionicons name="close" size={20} color={colors.textSecondary} />
+            <View style={styles.heading}>
+              <Text accessibilityRole="header" style={styles.title}>Rate the course</Text>
+              <Text style={styles.caption}>{courseName}</Text>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close rating" disabled={saving}
+              style={styles.close} onPress={close}>
+              <Ionicons name="close" size={20} color={tripColors.text} />
             </Pressable>
           </View>
 
-          <ScrollView
-            style={styles.body}
-            contentContainerStyle={styles.bodyContent}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            <StarRating value={rating} onChange={setRating} />
-            {rating != null && <Text style={type.caption}>{(rating / 2).toFixed(rating % 2 ? 1 : 0)} / 10</Text>}
-
-            <Text style={[type.label, { marginTop: spacing.md }]}>
-              {capitalize(skin.vocab.place)} conditions (optional)
-            </Text>
-            <View style={{ marginTop: spacing.xs }}>
-              {skin.conditionKinds.map((k) => (
-                <ScoreRow key={k.key} label={k.label} value={scores[k.key]} onChange={(next) => setScore(k.key, next)} />
-              ))}
-            </View>
-            <TextInput
-              style={styles.noteInput}
-              placeholder={singleAspectLabel ? `Note about ${singleAspectLabel} (optional)` : "Add a note (optional)"}
-              placeholderTextColor={colors.textSecondary}
-              value={conditionNote}
-              onChangeText={(v) => setConditionNote(v.slice(0, 200))}
-              maxLength={200}
-              multiline
-            />
-            {touchedEntries.length > 1 && (
-              <Text style={[type.caption, { marginTop: spacing.xs }]}>
-                Note only saves when a single condition is scored — score just one aspect to attach it.
+          <ScrollView style={styles.body} keyboardShouldPersistTaps="handled">
+            <View style={styles.rating}>
+              <StarRating value={rating} onChange={setDraftRating} />
+              <Text accessibilityLiveRegion="polite" style={styles.caption}>
+                {rating != null ? `${rating / 2} / 10` : ratingChanged ? "Rating cleared" : "Choose a rating"}
               </Text>
+            </View>
+
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: details === "note" }}
+              style={styles.detailRow} onPress={() => toggle("note")}>
+              <Ionicons name="create-outline" size={17} color={tripColors.secondary} />
+              <Text style={styles.detailLabel}>{note ? "Round note" : "Add a round note"}</Text>
+              <Ionicons name={details === "note" ? "chevron-up" : "chevron-down"} size={14} color={tripColors.secondary} />
+            </Pressable>
+            {details === "note" && (
+              <View style={styles.detailBody}>
+                <TextInput accessibilityLabel="Round note" style={styles.noteInput} placeholder="How was the round?"
+                  placeholderTextColor={tripColors.secondary} value={note} onChangeText={setDraftNote} multiline />
+                <NotePublicToggle value={sharePublic} onChange={setDraftSharing} />
+              </View>
             )}
 
-            <NotePublicToggle value={sharePublic} onChange={setSharePublic} />
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: details === "conditions" }}
+              style={styles.detailRow} onPress={() => toggle("conditions")}>
+              <Ionicons name="flag-outline" size={17} color={tripColors.secondary} />
+              <Text style={styles.detailLabel}>Course conditions</Text>
+              <Ionicons name={details === "conditions" ? "chevron-up" : "chevron-down"} size={14} color={tripColors.secondary} />
+            </Pressable>
+            {details === "conditions" && (
+              <View style={styles.detailBody}>
+                {skin.conditionKinds.map(({ key, label }) => (
+                  <ScoreRow key={key} label={label} value={scores[key]}
+                    onChange={(next) => setScores((current) => ({ ...current, [key]: next }))} />
+                ))}
+                {reports.length === 1 && (
+                  <TextInput accessibilityLabel="Public condition note" style={styles.noteInput}
+                    placeholder="Add a public condition note (optional)" placeholderTextColor={tripColors.secondary}
+                    value={conditionNote} onChangeText={setConditionNote} maxLength={200} multiline />
+                )}
+              </View>
+            )}
           </ScrollView>
 
           <Pressable
-            style={[styles.button, (rating == null || saving) && { opacity: 0.6 }]}
-            disabled={rating == null || saving}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !canSave || saving, busy: saving }}
+            style={[styles.button, (!canSave || saving) && styles.disabled]}
+            disabled={!canSave || saving}
             onPress={save}
           >
-            <Text style={styles.buttonText}>{saving ? "Saving…" : "Save"}</Text>
+            <Text style={styles.buttonText}>
+              {saving ? "Saving…" : logOnSave ? "Save rating & log play" : "Save rating"}
+            </Text>
           </Pressable>
         </View>
       </KeyboardAvoidingView>
@@ -313,47 +297,54 @@ export function PostVisitSheet({
 }
 
 const styles = StyleSheet.create({
-  flexFill: { flex: 1 },
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)" },
+  modal: { flex: 1, justifyContent: "flex-end" },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(21, 25, 25, 0.2)" },
   sheet: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radii.sheet,
-    borderTopRightRadius: radii.sheet,
-    padding: spacing.lg,
-    paddingBottom: spacing.xl,
+    marginHorizontal: spacing.sm,
+    borderRadius: SHEET_RADIUS,
+    padding: spacing.page,
+    shadowColor: "#202724",
+    shadowOpacity: 0.14,
+    shadowRadius: 26,
+    shadowOffset: { width: 0, height: 8 },
   },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  header: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
+  heading: { flex: 1, gap: 3 },
+  title: { ...type.editorialTitle, fontSize: 27, color: tripColors.text },
+  caption: { ...type.caption, color: tripColors.secondary },
+  close: {
+    width: 44, height: 44, borderRadius: 22, backgroundColor: "#FFFFFF66",
+    alignItems: "center", justifyContent: "center",
+  },
   body: { flexGrow: 0, flexShrink: 1 },
-  bodyContent: { paddingBottom: spacing.sm },
-  ratingRow: { flexDirection: "row", gap: 4, marginTop: spacing.md },
+  rating: { alignItems: "center", paddingTop: spacing.sm, paddingBottom: spacing.md },
+  ratingRow: { flexDirection: "row", gap: 4 },
   starWrap: { width: STAR_SIZE, height: STAR_SIZE, alignItems: "center", justifyContent: "center" },
   starHitZone: { position: "absolute", top: 0, width: STAR_HALF, height: STAR_SIZE },
-  toggleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    marginTop: spacing.md,
-    paddingTop: spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.hairline,
+  detailRow: {
+    minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth, borderColor: tripColors.divider,
+    flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xs,
   },
+  detailLabel: { ...type.body, flex: 1, color: tripColors.text },
+  detailBody: { paddingBottom: spacing.sm },
+  toggleRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.sm },
   noteInput: {
     marginTop: spacing.sm,
-    minHeight: 56,
-    borderWidth: 1,
-    borderColor: colors.hairline,
+    minHeight: 64,
     borderRadius: radii.control,
     padding: spacing.sm,
-    color: colors.textPrimary,
-    backgroundColor: colors.background,
+    color: tripColors.text,
+    backgroundColor: "#FFFFFF9C",
   },
   button: {
-    marginTop: spacing.lg,
-    height: 48,
-    borderRadius: radii.control,
+    marginTop: spacing.sm,
+    minHeight: 48,
+    padding: spacing.sm,
+    borderRadius: 26,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: colors.primary,
+    backgroundColor: tripColors.text,
   },
-  buttonText: { color: "#FFFFFF", fontSize: 16, fontWeight: "600" },
+  disabled: { backgroundColor: "#767C80" },
+  buttonText: { color: "#FFFFFF", fontSize: 16, fontWeight: "600", textAlign: "center" },
 });

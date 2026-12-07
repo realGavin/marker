@@ -42,7 +42,7 @@ SHARE YOUR CARD
 PLAN TRIPS TOGETHER
 • Build day-by-day golf trips with real courses — never invented ones
 • Invite friends with a code; everyone can see and edit the plan
-• Set tee times and get reminded 24 hours and 4 hours before
+• Set tee times and get reminded 24 hours before
 
 MARKER PRO
 Unlimited personal lists, your stats by state, and the AI Trip Planner that

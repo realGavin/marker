@@ -1,5 +1,7 @@
+import { useHeaderHeight } from "expo-router/react-navigation";
 import React from "react";
-import { Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, FlatList, Pressable, StyleSheet, View } from "react-native";
+import { Text } from "../ui/Typography";
 import { Stack, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { colors, spacing, type, radii } from "../ui/theme";
@@ -16,6 +18,7 @@ import {
 } from "../lib/data";
 
 export default function FriendsScreen() {
+  const headerHeight = useHeaderHeight();
   const router = useRouter();
   const { data: friends } = useFriends();
   const { data: requests } = useFriendRequests();
@@ -107,9 +110,9 @@ export default function FriendsScreen() {
   return (
     <>
       <Stack.Screen options={{ title: "Friends", headerBackTitle: "Back" }} />
-      <FlatList
+      <FlatList contentInsetAdjustmentBehavior="never"
         style={{ backgroundColor: colors.background }}
-        contentContainerStyle={{ padding: spacing.md, flexGrow: 1 }}
+        contentContainerStyle={{ padding: spacing.md, paddingTop: headerHeight + spacing.md, flexGrow: 1 }}
         data={friends ?? []}
         keyExtractor={(item) => item.friend_id}
         ListHeaderComponent={

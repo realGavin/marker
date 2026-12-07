@@ -1,134 +1,111 @@
-import React, { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { skin } from "../../skin";
-import { colors, spacing, type, radii } from "../../ui/theme";
-import { useAuth } from "../../providers/auth";
+import React from "react";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Text } from "../../ui/Typography";
+import { useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { Image } from "expo-image";
+import { useAuth, useRequireSignIn } from "../../providers/auth";
 import { useLists, useMyLogs } from "../../lib/data";
-import { CourseCollection } from "../../ui/CourseCollection";
-import { ListsPane } from "../../ui/ListsPane";
-import { GolfStats } from "../../ui/GolfStats";
-import { SignInPrompt } from "../../ui/SignInPrompt";
-import { PassportStrip } from "../../ui/Passport";
+import { PassportCard } from "../../ui/Passport";
+import { ShareCard } from "../../ui/ShareCard";
+import { editorialArtwork } from "../../ui/EditorialArtwork";
+import { tripColors, spacing, type } from "../../ui/theme";
+import { EditorialHeader, EditorialHero, EditorialStatusBar, editorCharcoal, useEditorialScrollChrome, useTabContentPadding } from "../../ui/EditorialChrome";
 
-type Pane = "visited" | "want" | "lists" | "stats";
-
-/**
- * My Golf tab (V2, decision 0004): everything the golfer has collected, in
- * one place — played, want to play, lists, and stats — under a footprint
- * header. Replaces the separate My courses and Lists tabs, and takes the
- * stats card from Profile.
- */
 export default function MyGolfScreen() {
+  const router = useRouter();
+  const bottomPadding = useTabContentPadding();
+  const { onCanvas, onHeroLayout, onScroll } = useEditorialScrollChrome();
   const { session } = useAuth();
+  const requireSignIn = useRequireSignIn();
   const { data: logs } = useMyLogs();
   const { data: lists } = useLists();
-  const [pane, setPane] = useState<Pane>("visited");
-
-  if (!session) {
-    return (
-      <View style={styles.container}>
-        <SignInPrompt
-          icon="golf-outline"
-          title="Your golf, all in one place"
-          body="Sign in to keep the courses you've played, the ones you want to play, and your lists."
-        />
-      </View>
-    );
-  }
-
-  const played = (logs ?? []).filter((l) => l.status === "visited");
-  const want = (logs ?? []).filter((l) => l.status === "want");
-  const states = new Set(played.map((l) => l.place.region).filter(Boolean)).size;
-  const myLists = (lists ?? []).filter((l) => l.owner_id !== null).length;
-
-  const footprint: Array<{ n: number; label: string; pane: Pane }> = [
-    { n: played.length, label: skin.vocab.visited, pane: "visited" },
-    { n: want.length, label: "To play", pane: "want" },
-    { n: states, label: states === 1 ? "State" : "States", pane: "stats" },
-    { n: myLists, label: myLists === 1 ? "List" : "Lists", pane: "lists" },
-  ];
-  const panes: Array<{ key: Pane; label: string }> = [
-    { key: "visited", label: skin.vocab.visited },
-    { key: "want", label: skin.vocab.wantTo },
-    { key: "lists", label: "Lists" },
-    { key: "stats", label: "Stats" },
-  ];
-
+  const rows = [
+    { pane: "visited", label: "Played courses", icon: "flag-outline", count: logs?.filter(l => l.status === "visited").length },
+    { pane: "want", label: "Want to play", icon: "bookmark-outline", count: logs?.filter(l => l.status === "want").length },
+    { pane: "lists", label: "My lists", icon: "layers-outline", count: lists?.filter(l => l.owner_id !== null).length },
+    { pane: "stats", label: "Stats", icon: "stats-chart-outline", count: undefined },
+  ] as const;
   return (
-    <View style={styles.container}>
-      <PassportStrip />
-      <View style={styles.footprint}>
-        {footprint.map((f, i) => (
-          <Pressable
-            key={f.label}
-            style={[styles.stat, i < footprint.length - 1 && styles.statDivider]}
-            onPress={() => setPane(f.pane)}
-          >
-            <Text style={type.numeral}>{logs ? f.n : "–"}</Text>
-            <Text style={type.label} numberOfLines={1}>
-              {f.label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-
-      <View style={styles.segment}>
-        {panes.map((p) => (
-          <Pressable
-            key={p.key}
-            style={[styles.segmentButton, pane === p.key && styles.segmentActive]}
-            onPress={() => setPane(p.key)}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: pane === p.key }}
-          >
-            <Text style={[styles.segmentText, pane === p.key && { color: colors.textPrimary }]} numberOfLines={1}>
-              {p.label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-
-      <View style={{ flex: 1 }}>
-        {pane === "visited" && <CourseCollection tab="visited" />}
-        {pane === "want" && <CourseCollection tab="want" />}
-        {pane === "lists" && <ListsPane />}
-        {pane === "stats" && <GolfStats logs={logs ?? []} />}
-      </View>
-    </View>
+    <SafeAreaView edges={[]} style={styles.safeArea}>
+      <ScrollView style={styles.page} contentContainerStyle={{ paddingBottom: bottomPadding }}
+        contentInsetAdjustmentBehavior="never" onScroll={onScroll} scrollEventThrottle={32}>
+        <EditorialHero onLayout={onHeroLayout} style={styles.cover} media={
+          <Image accessible={false} source={editorialArtwork.passport} style={styles.coverPhoto}
+            contentFit="cover" />
+        }>
+          <EditorialHeader title="My Golf" glassAccount />
+          {session ? (
+            <PassportCard compact cardFrame={styles.cardFrame} shareStyle={styles.share} glassShare />
+          ) : (
+            <View style={styles.cardFrame}>
+              <Text style={styles.previewCaption}>Sign in to build your card</Text>
+              <ShareCard logs={[]} handle={null} compact guestPreview />
+            </View>
+          )}
+        </EditorialHero>
+        {session ? (
+          <View style={styles.content}>
+              <Pressable accessibilityRole="button" style={styles.logButton}
+                onPress={() => router.push({ pathname: "/collection/[pane]", params: { pane: "log" } })}>
+                <Ionicons name="flag-outline" size={19} color="#FFFFFF" />
+                <Text style={styles.buttonLabel}>Log play</Text>
+              </Pressable>
+              <View style={styles.collection}>
+                {rows.map(row => (
+                  <Pressable key={row.pane} style={styles.row} accessibilityRole="button"
+                    onPress={() => router.push({ pathname: "/collection/[pane]", params: { pane: row.pane } })}>
+                    <Ionicons name={row.icon} size={20} color={tripColors.text} />
+                    <Text style={styles.rowLabel}>{row.label}</Text>
+                    {row.count !== undefined && <Text style={styles.count}>{row.count}</Text>}
+                    <Ionicons name="chevron-forward" size={16} color={tripColors.secondary} />
+                  </Pressable>
+                ))}
+              </View>
+          </View>
+        ) : (
+          <View style={styles.guestPrompt}>
+            <Text accessibilityRole="header" style={styles.guestTitle}>Start your collection</Text>
+            <Text style={styles.guestBody}>Log the courses you’ve played, save where you want to play, and share your card.</Text>
+            <Pressable accessibilityRole="button" style={styles.signInButton}
+              onPress={() => requireSignIn("Sign in to build your card.")}>
+              <Text style={styles.buttonLabel}>Sign in</Text>
+            </Pressable>
+          </View>
+        )}
+      </ScrollView>
+      <EditorialStatusBar onCanvas={onCanvas} />
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  footprint: {
-    flexDirection: "row",
-    marginHorizontal: spacing.page,
-    marginTop: spacing.sm,
-    backgroundColor: colors.surface,
-    borderRadius: radii.card,
-    paddingVertical: spacing.md,
+  safeArea: { flex: 1, backgroundColor: editorCharcoal },
+  page: { flex: 1, backgroundColor: tripColors.background },
+  cover: { paddingBottom: 20 },
+  coverPhoto: { position: "absolute", bottom: 0, width: "100%", height: "130%", opacity: 0.83 },
+  cardFrame: { paddingHorizontal: spacing.page, paddingTop: 12 },
+  share: { marginHorizontal: spacing.page, marginTop: 12 },
+  content: { paddingHorizontal: spacing.page, paddingTop: 12 },
+  guestPrompt: { paddingHorizontal: spacing.page, paddingTop: 28, alignItems: "center" },
+  guestTitle: { ...type.editorialTitle, fontSize: 28, textAlign: "center" },
+  guestBody: { fontSize: 15, lineHeight: 22, color: tripColors.secondary, textAlign: "center", marginTop: 7, maxWidth: 310 },
+  previewCaption: { color: "#F3F5F4", fontSize: 14, marginBottom: 10 },
+  signInButton: {
+    marginTop: 20, alignSelf: "stretch", alignItems: "center", justifyContent: "center",
+    minHeight: 50, padding: spacing.sm, borderRadius: 13, backgroundColor: editorCharcoal,
   },
-  stat: { flex: 1, alignItems: "center", gap: 2 },
-  statDivider: { borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.hairline },
-  // Compact segmented control (design tokens, decision 0005): quiet track,
-  // selected segment raised on white — not a solid brand-colour bar.
-  segment: {
-    flexDirection: "row",
-    marginHorizontal: spacing.page,
-    marginTop: spacing.xs,
-    marginBottom: spacing.sm,
-    backgroundColor: colors.hairline,
-    borderRadius: radii.control,
-    padding: 2,
+  logButton: {
+    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm,
+    minHeight: 50, padding: spacing.sm, backgroundColor: "#836526", borderRadius: 13,
   },
-  segmentButton: { flex: 1, height: 32, borderRadius: radii.control - 2, alignItems: "center", justifyContent: "center" },
-  segmentActive: {
-    backgroundColor: colors.surface,
-    shadowColor: "#000",
-    shadowOpacity: 0.08,
-    shadowRadius: 3,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 1,
+  buttonLabel: { color: "#FFFFFF", fontSize: 16, fontWeight: "600" },
+  collection: { marginTop: 8 },
+  row: {
+    flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 49,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: tripColors.divider, paddingVertical: spacing.sm,
   },
-  segmentText: { fontSize: 14, fontWeight: "600", color: colors.textSecondary },
+  rowLabel: { flex: 1, color: tripColors.text, fontSize: 16 },
+  count: { color: tripColors.secondary, fontSize: 14 },
 });

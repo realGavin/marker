@@ -1,100 +1,90 @@
-import React, { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import React, { useCallback, useEffect, useState } from "react";
+import { Keyboard, StyleSheet, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Tabs, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { colors, spacing, radii } from "../../ui/theme";
 import { Discover } from "../../ui/Discover";
 import { ExploreMap, type ExploreFocus, type ExploreFocusRequest } from "../../ui/ExploreMap";
+import { editorCharcoal, useTabDockStyle } from "../../ui/EditorialChrome";
 
 type Mode = "discover" | "map";
 const MODE_KEY = "explore-mode-v1";
 
-/**
- * Explore tab (V2, decision 0004): two equal modes over the same catalogue.
- * Discover is for "find me somewhere good"; Map is for "I know roughly
- * where". The last-used mode is remembered on this device. Discover can hand
- * the map a focus (a city, a course, a filter) and switch to it.
- */
 export default function ExploreScreen() {
+  const { mapCourse, mapRequest } = useLocalSearchParams<{ mapCourse?: string; mapRequest?: string }>();
+  const [focused, setFocused] = useState(false);
   const [mode, setMode] = useState<Mode | null>(null);
-  // The map mounts on first use and then stays mounted, so its camera and
-  // filters survive switching back and forth.
   const [mapMounted, setMapMounted] = useState(false);
+  const [discoverMounted, setDiscoverMounted] = useState(false);
   const [focus, setFocus] = useState<ExploreFocus | null>(null);
 
   useEffect(() => {
     AsyncStorage.getItem(MODE_KEY)
-      .then((m) => setMode(m === "map" ? "map" : "discover"))
-      .catch(() => setMode("discover"));
+      .then((value) => setMode((current) => current ?? (value === "map" ? "map" : "discover")))
+      .catch(() => setMode((current) => current ?? "discover"));
   }, []);
+
+  const choose = (next: Mode) => {
+    Keyboard.dismiss();
+    setMode(next);
+    AsyncStorage.setItem(MODE_KEY, next).catch(() => {});
+  };
 
   useEffect(() => {
     if (mode === "map") setMapMounted(true);
+    if (mode === "discover") setDiscoverMounted(true);
   }, [mode]);
 
-  const choose = (m: Mode) => {
-    setMode(m);
-    AsyncStorage.setItem(MODE_KEY, m).catch(() => {});
-  };
+  useEffect(() => {
+    if (!mapCourse || !mapRequest) return;
+    setFocus({ kind: "place", slug: mapCourse, nonce: Number(mapRequest) });
+    setMode("map");
+    AsyncStorage.setItem(MODE_KEY, "map").catch(() => {});
+  }, [mapCourse, mapRequest]);
 
-  const showOnMap = (f: ExploreFocusRequest) => {
-    setFocus({ ...f, nonce: Date.now() });
+  const showOnMap = (request: ExploreFocusRequest) => {
+    setFocus({ ...request, nonce: Date.now() });
     choose("map");
   };
 
-  if (!mode) return <View style={styles.container} />;
 
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    return () => setFocused(false);
+  }, []));
+
+  const inMap = mode === "map";
+  const dock = useTabDockStyle();
   return (
-    <View style={styles.container}>
-      <View style={styles.segment}>
-        {(["discover", "map"] as const).map((m) => (
-          <Pressable
-            key={m}
-            style={[styles.segmentButton, mode === m && styles.segmentActive]}
-            onPress={() => choose(m)}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: mode === m }}
-          >
-            <Text style={[styles.segmentText, mode === m && { color: colors.textPrimary }]}>
-              {m === "discover" ? "Discover" : "Map"}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-      <View style={{ flex: 1 }}>
-        {mode === "discover" && <Discover onShowOnMap={showOnMap} />}
-        {mapMounted && (
-          <View style={[StyleSheet.absoluteFill, mode !== "map" && { display: "none" }]}>
-            <ExploreMap focus={focus} />
+    <SafeAreaView edges={[]} style={styles.page}>
+      <Tabs.Screen options={{ tabBarStyle: inMap ? styles.hidden : dock }} />
+      {focused && inMap && <StatusBar style="light" />}
+      <View style={styles.content}>
+        {(mode === "discover" || discoverMounted) && (
+          <View style={[StyleSheet.absoluteFill, mode !== "discover" && styles.hidden]}>
+            <Discover
+              active={focused && mode === "discover"}
+              onShowOnMap={showOnMap}
+              onOpenMap={() => choose("map")}
+            />
+          </View>
+        )}
+        {(mode === "map" || mapMounted) && (
+          <View style={[StyleSheet.absoluteFill, mode !== "map" && styles.hidden]}>
+            <ExploreMap
+              focus={focus}
+              onBack={() => choose("discover")}
+            />
           </View>
         )}
       </View>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  // Compact segmented control (design tokens, decision 0005): quiet track,
-  // selected segment raised on white — not a solid brand-colour bar.
-  segment: {
-    flexDirection: "row",
-    alignSelf: "flex-start",
-    width: 220,
-    marginHorizontal: spacing.page,
-    marginTop: spacing.xs,
-    marginBottom: spacing.sm,
-    backgroundColor: colors.hairline,
-    borderRadius: radii.control,
-    padding: 2,
-  },
-  segmentButton: { flex: 1, height: 32, borderRadius: radii.control - 2, alignItems: "center", justifyContent: "center" },
-  segmentActive: {
-    backgroundColor: colors.surface,
-    shadowColor: "#000",
-    shadowOpacity: 0.08,
-    shadowRadius: 3,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 1,
-  },
-  segmentText: { fontSize: 14, fontWeight: "600", color: colors.textSecondary },
+  page: { flex: 1, backgroundColor: editorCharcoal },
+  content: { flex: 1 },
+  hidden: { display: "none" },
 });

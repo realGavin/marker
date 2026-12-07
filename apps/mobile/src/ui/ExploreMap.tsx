@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useDeferredValue } from "react";
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View, Alert, Linking } from "react-native";
+import { AccessibilityInfo, FlatList, Keyboard, Pressable, StyleSheet, View, Alert, Linking } from "react-native";
+import { Text, TextInput } from "./Typography";
 import {
   Camera,
   GeoJSONSource,
@@ -8,30 +9,36 @@ import {
   type CameraRef,
   type GeoJSONSourceRef,
 } from "@maplibre/maplibre-react-native";
+import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
+import { useMarkCoursePlayed } from "./PlayedStatus";
+import { ExploreMapListSheet } from "./ExploreMapListSheet";
+import {
+  emptyMapFilters, ExploreMapFiltersSheet, mapFilterCount, type MapFilterGroup, type MapFilters,
+} from "./ExploreMapFiltersSheet";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Location from "expo-location";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
-import { colors, spacing, type, radii } from "./theme";
+import { colors, spacing, type, tripColors } from "./theme";
 import { scoreColor } from "./ConditionScore";
-import { buildMapStyle } from "../lib/map-style";
-import { formatRating, pins, pinsGeoJSON, searchAll, countByTag, toGeoJSON, type Pin, type SearchResult } from "../lib/pins";
+import { buildExploreMapStyle } from "../lib/map-style";
+import { env } from "../lib/env";
+import { formatRating, pins, pinsGeoJSON, nearestWithin, searchAll, countByTag, toGeoJSON, type Pin, type SearchResult } from "../lib/pins";
 import {
   useMyLogs,
   useProfile,
-  useUpsertLog,
   usePlace,
   useRatedPlaces,
   useFlaggedPlaces,
   type FlaggedPlace,
 } from "../lib/data";
-import { PlacePhoto } from "./PlacePhoto";
+import { TripPhoto } from "./TripPhoto";
 import { estimateDriveMinutes } from "../lib/decide";
 import { useAuth, useRequireSignIn } from "../providers/auth";
 import { SaveSheet } from "./SaveSheet";
 
-/** Est. drive-time filter choices (minutes), filtered on-device with the §4.8 estimate formula. */
-const DRIVE_FILTERS = [30, 60, 90] as const;
+const NEARBY_LIST_RADIUS_KM = 80;
 
 const US_CENTER: [number, number] = [-98.5, 39.8];
 
@@ -43,11 +50,11 @@ const conditionLabel = (kind: string): string =>
   skin.conditionKinds.find((k) => k.key === kind)?.label ?? kind;
 
 /** Compact star + numeral, matching the readout used in log.tsx rows. */
-function RatingReadout({ avg }: { avg: number }) {
+function RatingReadout({ avg, onMap = false }: { avg: number; onMap?: boolean }) {
   return (
     <View style={styles.rating}>
       <Ionicons name="star" size={13} color={colors.accent} />
-      <Text style={[type.caption, { color: colors.textPrimary }]}>{shownRating(avg)}</Text>
+      <Text style={[type.caption, { color: onMap ? "#FFFFFF" : colors.textPrimary }]}>{shownRating(avg)}</Text>
     </View>
   );
 }
@@ -60,11 +67,11 @@ function RatingReadout({ avg }: { avg: number }) {
  * flagged-places fetch. Renders nothing for the overwhelming majority of
  * places, which have no flag at all.
  */
-function FlaggedIndicator({ flag }: { flag: FlaggedPlace }) {
+function FlaggedIndicator({ flag, onMap = false }: { flag: FlaggedPlace; onMap?: boolean }) {
   return (
     <View style={styles.conditionIndicator}>
-      <Ionicons name="warning" size={13} color={scoreColor("poor")} />
-      <Text style={[type.caption, { color: scoreColor("poor") }]} numberOfLines={1}>
+      <Ionicons name="warning" size={13} color={onMap ? "#FFD6A4" : scoreColor("poor")} />
+      <Text style={[type.caption, { color: onMap ? "#FFD6A4" : scoreColor("poor") }]} numberOfLines={1}>
         {conditionLabel(flag.worstKind)} · {flag.poorCount}
       </Text>
     </View>
@@ -92,9 +99,11 @@ export type ExploreFocus = ExploreFocusRequest & { nonce: number };
  * Explore → Map mode: the course map with search, filters and the pin preview
  * card. (Was the Map tab; V2 decision 0004 made it one of Explore's two modes.)
  */
-export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
+export function ExploreMap({ focus, onBack }: { focus?: ExploreFocus | null; onBack: () => void }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { session } = useAuth();
+  const requireSignIn = useRequireSignIn();
   const camera = useRef<CameraRef>(null);
   const source = useRef<GeoJSONSourceRef>(null);
   const [query, setQuery] = useState("");
@@ -116,10 +125,37 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
     }
     return home;
   }, [home]);
-  const mapStyle = useMemo(buildMapStyle, []);
+  const [showAerial, setShowAerial] = useState(Boolean(env.exploreAerialTileUrl));
+  const mapStyle = useMemo(() => buildExploreMapStyle(showAerial), [showAerial]);
+  const [panel, setPanel] = useState<"search" | "list" | "filters" | null>(null);
+  const [nearby, setNearby] = useState<Pin[]>([]);
+  const [activeLayer, setActiveLayer] = useState<{ title: string; pins: Pin[]; viewerId?: string } | null>(null);
+  const listLayer = activeLayer?.viewerId === session?.user.id ? activeLayer : null;
+  const mapCenter = useRef(initialView.center);
+  const [previewHeight, setPreviewHeight] = useState(132);
+  const [reduceTransparency, setReduceTransparency] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    AccessibilityInfo.isReduceTransparencyEnabled().then((enabled) => {
+      if (active) setReduceTransparency(enabled);
+    }).catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener("reduceTransparencyChanged", setReduceTransparency);
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, []);
+
+  const glass = !reduceTransparency && isLiquidGlassAvailable();
+  const previewBottom = insets.bottom + 10;
+  const ornamentBottom = previewBottom + (preview && !panel ? previewHeight + 4 : 0);
   // Ranking runs over 12.6k courses; defer it so typing never stutters.
-  const deferredQuery = useDeferredValue(query);
-  const results = useMemo(() => searchAll(deferredQuery, { tags: skin.pinFilters }), [deferredQuery]);
+  const deferredQuery = useDeferredValue(query.trim());
+  const results = useMemo<SearchResult[]>(
+    () => panel === "search" ? searchAll(deferredQuery, { tags: skin.pinFilters }) : [],
+    [deferredQuery, panel],
+  );
   const { data: logs } = useMyLogs();
   // One flat-cost fetch of every rated place (see useRatedPlaces) — never
   // per-viewport, never per-search-keystroke. Slug-keyed, so search rows,
@@ -139,15 +175,17 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
   // shared by the search results list and the pin preview card below so
   // neither has to resolve a place id first.
   const { data: flaggedPlaces } = useFlaggedPlaces();
-  // multi-select filters: OR within a group, AND across groups
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  // one dropdown per filter group; only one open at a time
-  const [openGroup, setOpenGroup] = useState<string | null>(null);
-  // distance ring is radio-style: one radius at a time, anchored on the user
-  const [radiusMi, setRadiusMi] = useState<number | null>(null);
+  const [filters, setFilters] = useState<MapFilters>(() => {
+    const request = initialFocus.current;
+    return request?.kind === "tag" ? { ...emptyMapFilters, tags: new Set([request.key]) } : emptyMapFilters;
+  });
+  const { radiusMi, driveMin } = filters;
   const [userLoc, setUserLoc] = useState<[number, number] | null>(null);
-  // est. drive time is radio-style too, and shares the same one-shot location fix
-  const [driveMin, setDriveMin] = useState<number | null>(null);
+  const signedIn = !!session;
+  const appliedFilters = useMemo(() => signedIn ? filters : {
+    ...filters, tags: new Set([...filters.tags].filter((key) => key !== "visited" && key !== "want")),
+  }, [signedIn, filters]);
+  const selected = appliedFilters.tags;
 
   /** Current position, or null after telling the golfer why not (denied → Settings). */
   const currentPosition = async (accuracy: Location.Accuracy): Promise<[number, number] | null> => {
@@ -169,38 +207,6 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
     }
   };
 
-  const pickDrive = async (min: number) => {
-    if (driveMin === min) {
-      setDriveMin(null);
-      return;
-    }
-    const pos = await currentPosition(Location.Accuracy.Balanced);
-    if (!pos) return;
-    setUserLoc(pos);
-    setDriveMin(min);
-    camera.current?.flyTo({ center: [pos[1], pos[0]], zoom: min >= 90 ? 7 : min >= 60 ? 8 : 9, duration: 800 });
-  };
-
-  const pickRadius = async (mi: number) => {
-    if (radiusMi === mi) {
-      setRadiusMi(null);
-      return;
-    }
-    const pos = await currentPosition(Location.Accuracy.High);
-    if (!pos) return;
-    setUserLoc(pos);
-    setRadiusMi(mi);
-    camera.current?.flyTo({ center: [pos[1], pos[0]], zoom: mi >= 100 ? 7 : mi >= 50 ? 8 : 9, duration: 800 });
-  };
-
-  const toggleFilter = (key: string) =>
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-
   // Rating-merged, unfiltered baseline. Rebuilds only when ratingBySlug
   // itself changes (roughly hourly, or once on first load) — not on every
   // render. Pre-launch, almost nothing clears the rating floor, so
@@ -211,12 +217,13 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
     [ratingBySlug],
   );
 
-  const filteredGeoJSON = useMemo(() => {
+  const layerPins = listLayer?.pins ?? pins;
+  const mapPins = useMemo(() => {
     // No filters active: return the same (referentially stable) object each
     // render so the GeoJSONSource `data` prop doesn't change and MapLibre
     // never re-pushes/re-indexes — this branch does NOT rebuild the 12.6k
     // features on every unrelated re-render (e.g. `logs` refetching).
-    if (selected.size === 0 && !(radiusMi && userLoc) && !(driveMin && userLoc)) return ratedPinsGeoJSON;
+    if (selected.size === 0 && !(radiusMi && userLoc) && !(driveMin && userLoc)) return layerPins;
     const statusSel = ["visited", "want"].filter((k) => selected.has(k));
     const statusSlugs = new Set(
       (logs ?? []).filter((l) => statusSel.includes(l.status)).map((l) => l.place.slug),
@@ -229,28 +236,34 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
     // flat-earth distance is fine at these radii
     const maxDegSq = radiusMi ? (radiusMi * 1609.34 / 111_320) ** 2 : null;
     const cosLat = userLoc ? Math.cos((userLoc[0] * Math.PI) / 180) : 1;
-    return toGeoJSON(
-      pins.filter((p) => {
-        if (statusSel.length > 0 && !statusSlugs.has(p.slug)) return false;
-        for (const keys of tagGroups.values()) {
-          if (!keys.some((k) => p.tags.includes(k))) return false;
-        }
-        if (maxDegSq && userLoc) {
-          const d2 = (p.lat - userLoc[0]) ** 2 + ((p.lng - userLoc[1]) * cosLat) ** 2;
-          if (d2 > maxDegSq) return false;
-        }
-        if (driveMin && userLoc && estimateDriveMinutes(userLoc[0], userLoc[1], p.lat, p.lng) > driveMin) return false;
-        return true;
-      }),
-      ratingBySlug,
-    );
-  }, [selected, logs, radiusMi, driveMin, userLoc, ratingBySlug, ratedPinsGeoJSON]);
+    return layerPins.filter((p) => {
+      if (statusSel.length > 0 && !statusSlugs.has(p.slug)) return false;
+      for (const keys of tagGroups.values()) {
+        if (!keys.some((k) => p.tags.includes(k))) return false;
+      }
+      if (maxDegSq && userLoc) {
+        const d2 = (p.lat - userLoc[0]) ** 2 + ((p.lng - userLoc[1]) * cosLat) ** 2;
+        if (d2 > maxDegSq) return false;
+      }
+      if (driveMin && userLoc && estimateDriveMinutes(userLoc[0], userLoc[1], p.lat, p.lng) > driveMin) return false;
+      return true;
+    });
+  }, [layerPins, selected, logs, radiusMi, driveMin, userLoc]);
+  const filteredGeoJSON = useMemo(() => {
+    if (mapPins === pins) return ratedPinsGeoJSON;
+    // Keep the directly selected course visible while the other pins stay filtered.
+    const visiblePins = preview && !mapPins.includes(preview) ? [...mapPins, preview] : mapPins;
+    return toGeoJSON(visiblePins, ratingBySlug);
+  }, [mapPins, ratedPinsGeoJSON, ratingBySlug, preview]);
 
   useEffect(() => {
     if (!focus) return;
+    setActiveLayer(null);
+    setQuery("");
+    setPanel(null);
     if (focus.kind === "tag") {
-      setSelected(new Set([focus.key]));
-      setOpenGroup(null);
+      setPreview(null);
+      setFilters((current) => ({ ...current, tags: new Set([focus.key]) }));
       if (focus.lng != null && focus.lat != null && initialFocus.current !== focus)
         camera.current?.flyTo({ center: [focus.lng, focus.lat], zoom: focus.zoom ?? 7, duration: 800 });
       return;
@@ -266,17 +279,17 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
       camera.current?.flyTo({ center: [focus.lng, focus.lat], zoom: focus.zoom, duration: 800 });
   }, [focus]);
 
-  const activeCount = selected.size + (radiusMi ? 1 : 0) + (driveMin ? 1 : 0);
+  const activeCount = mapFilterCount(appliedFilters);
 
   // "Your log" is an engine-level group; skin groups follow; Distance renders
   // separately (radio semantics + location fetch)
-  const filterGroups: Array<{ key: string; label: string; options: Array<{ key: string; label: string }> }> = [
+  const filterGroups: MapFilterGroup[] = [
     // a guest has no log to filter by
     ...(session
       ? [
           {
             key: "status",
-            label: "Your log",
+            label: "My Golf",
             options: [
               { key: "visited", label: skin.vocab.visited },
               { key: "want", label: skin.vocab.wantTo },
@@ -295,44 +308,99 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
       .filter((g) => g.options.length > 0),
   ];
 
-  const groupCount = (g: (typeof filterGroups)[number]) =>
-    g.options.filter((o) => selected.has(o.key)).length;
-  const openedGroup = filterGroups.find((g) => g.key === openGroup);
-
   // color pins by the user's log status
   const pinColor = useMemo(() => {
     const visited = (logs ?? []).filter((l) => l.status === "visited").map((l) => l.place.slug);
     const want = (logs ?? []).filter((l) => l.status === "want").map((l) => l.place.slug);
-    if (!visited.length && !want.length) return colors.defaultPin as unknown;
+    if (!visited.length && !want.length) return "#A78543";
     return [
       "case",
       ["in", ["get", "slug"], ["literal", visited]], colors.visitedPin,
       ["in", ["get", "slug"], ["literal", want]], colors.wantPin,
-      colors.defaultPin,
+      "#A78543",
     ] as unknown;
   }, [logs]);
 
-  const flyTo = (lng: number, lat: number, zoom = 13) =>
-    camera.current?.flyTo({ center: [lng, lat], zoom, duration: 800 });
+  const flyTo = (lng: number, lat: number, zoom = 13) => {
+    const center: [number, number] = [lng, lat];
+    // List can open before the camera animation reports its new center.
+    mapCenter.current = center;
+    camera.current?.flyTo({ center, zoom, duration: 800 });
+  };
+
+  const closePanel = () => {
+    Keyboard.dismiss();
+    setQuery("");
+    setPanel(null);
+  };
+
+  const applyFilters = async (next: MapFilters) => {
+    const locationChanged = radiusMi !== next.radiusMi || driveMin !== next.driveMin;
+    const needsLocation = next.radiusMi !== null || next.driveMin !== null;
+    if (needsLocation && (locationChanged || !userLoc)) {
+      const position = await currentPosition(next.radiusMi ? Location.Accuracy.High : Location.Accuracy.Balanced);
+      if (!position) return;
+      setUserLoc(position);
+      if (!listLayer) {
+        const zoom = (next.radiusMi ?? 0) >= 100 || (next.driveMin ?? 0) >= 90 ? 7
+          : (next.radiusMi ?? 0) >= 50 || (next.driveMin ?? 0) >= 60 ? 8 : 9;
+        flyTo(position[1], position[0], zoom);
+      }
+    }
+    if (!needsLocation) setUserLoc(null);
+    setFilters(next);
+    setPreview(null);
+    closePanel();
+  };
+
+  const openList = () => {
+    closePanel();
+    if (panel === "list") return;
+    const [lng, lat] = mapCenter.current;
+    setNearby(nearestWithin(lat, lng, NEARBY_LIST_RADIUS_KM, 20, mapPins));
+    setPanel("list");
+  };
+
+  const showListLayer = (title: string, members: Pin[]) => {
+    const first = members[0];
+    if (!first) return;
+    closePanel();
+    setPreview(null);
+    setActiveLayer({ title, pins: members, viewerId: session?.user.id });
+    const longitudes = members.map(({ lng }) => lng);
+    const latitudes = members.map(({ lat }) => lat);
+    const west = Math.min(...longitudes);
+    const east = Math.max(...longitudes);
+    const south = Math.min(...latitudes);
+    const north = Math.max(...latitudes);
+    if (west === east && south === north) {
+      flyTo(first.lng, first.lat, 13);
+      return;
+    }
+    mapCenter.current = [(west + east) / 2, (south + north) / 2];
+    camera.current?.fitBounds([west, south, east, north], {
+      padding: { top: 124, right: 62, bottom: 62, left: 48 },
+      duration: 800,
+    });
+  };
 
   const pickResult = (r: SearchResult) => {
+    closePanel();
+    setPreview(null);
     if (r.kind === "place") {
-      setQuery("");
       flyTo(r.pin.lng, r.pin.lat, 14); // past clusterMaxZoom, so the pin stands alone
       setPreview(r.pin);
     } else if (r.kind === "city") {
-      setQuery("");
       flyTo(r.lng, r.lat, 10);
     } else if (r.kind === "region") {
-      setQuery("");
       flyTo(r.lng, r.lat, 6);
     } else {
-      setSelected((prev) => new Set(prev).add(r.key));
-      setQuery("");
+      setFilters((current) => ({ ...current, tags: new Set(current.tags).add(r.key) }));
     }
   };
 
   const nearMe = async () => {
+    closePanel();
     setLocBusy(true);
     try {
       const pos = await currentPosition(Location.Accuracy.Balanced);
@@ -358,7 +426,15 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
 
   return (
     <View style={styles.container}>
-      <MapLibreMap style={StyleSheet.absoluteFill} mapStyle={mapStyle}>
+      <MapLibreMap
+        style={StyleSheet.absoluteFill}
+        mapStyle={mapStyle}
+        logo={false}
+        tintColor="#F5F6F7"
+        attributionPosition={{ bottom: ornamentBottom - 24, right: 8 }}
+        onRegionDidChange={(event) => { mapCenter.current = [...event.nativeEvent.center]; }}
+        onPress={() => { if (panel) closePanel(); }}
+      >
         <Camera ref={camera} initialViewState={{ center: initialView.center, zoom: initialView.zoom }} />
         <GeoJSONSource
           ref={source}
@@ -415,6 +491,15 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
           />
           <Layer
             type="circle"
+            id="selected-course-ring"
+            filter={["==", ["get", "slug"], preview?.slug ?? ""]}
+            paint={{
+              "circle-color": "#FFFFFF",
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 10, 16, 15],
+            }}
+          />
+          <Layer
+            type="circle"
             id="pin"
             filter={["!", ["has", "point_count"]]}
             paint={{
@@ -461,8 +546,8 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
               "text-optional": true,
             }}
             paint={{
-              "text-color": colors.textPrimary,
-              "text-halo-color": colors.surface,
+              "text-color": "#F5F6F7",
+              "text-halo-color": "#192421",
               "text-halo-width": 1.4,
               "text-halo-blur": 0.2,
             }}
@@ -470,158 +555,74 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
         </GeoJSONSource>
       </MapLibreMap>
 
-      <View style={styles.searchWrap}>
+      <View style={[styles.toolbar, { top: insets.top + 4 }]} pointerEvents="box-none">
+        <MapControl glass={glass} label="Back to Explore" icon="chevron-back" onPress={() => { closePanel(); onBack(); }} />
         <View style={styles.searchBox}>
-          <Ionicons name="search" size={18} color={colors.textSecondary} />
+          <MapMaterial glass={glass} />
+          <Ionicons name="search-outline" size={18} color="#FFFFFF" />
           <TextInput
             style={styles.searchInput}
-            placeholder={`Search ${skin.vocab.places}…`}
-            placeholderTextColor={colors.textSecondary}
+            accessibilityLabel="Search courses or destinations"
+            placeholder="Course or destination"
+            placeholderTextColor="#E3EBE7"
+            keyboardAppearance="dark"
+            returnKeyType="search"
             value={query}
+            onFocus={() => setPanel("search")}
             onChangeText={setQuery}
             autoCorrect={false}
+            autoCapitalize="none"
+            selectionColor="#E4CB96"
+            onSubmitEditing={() => {
+              if (deferredQuery === query.trim() && results[0]) pickResult(results[0]);
+            }}
           />
           {query.length > 0 && (
-            <Pressable onPress={() => setQuery("")}>
-              <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
+            <Pressable accessibilityLabel="Clear search" accessibilityRole="button" style={styles.clearSearch}
+              onPress={() => setQuery("")}>
+              <Ionicons name="close-circle" size={18} color="#E3EBE7" />
             </Pressable>
           )}
         </View>
-        {query.length === 0 && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={{ marginTop: spacing.xs }}
-            contentContainerStyle={{ gap: spacing.xs }}
-          >
-            {filterGroups.map((g) => {
-              const n = groupCount(g);
-              const active = openGroup === g.key || n > 0;
-              return (
-                <Pressable
-                  key={g.key}
-                  style={[styles.chip, active && styles.chipActive]}
-                  onPress={() => setOpenGroup(openGroup === g.key ? null : g.key)}
-                >
-                  <Text style={[styles.chipText, active && { color: "#FFF" }]}>
-                    {g.label}{n > 0 ? ` (${n})` : ""}
-                  </Text>
-                  <Ionicons
-                    name={openGroup === g.key ? "chevron-up" : "chevron-down"}
-                    size={12}
-                    color={active ? "#FFF" : colors.textSecondary}
-                  />
-                </Pressable>
-              );
-            })}
-            <Pressable
-              style={[styles.chip, (openGroup === "distance" || radiusMi != null) && styles.chipActive]}
-              onPress={() => setOpenGroup(openGroup === "distance" ? null : "distance")}
-            >
-              <Text
-                style={[
-                  styles.chipText,
-                  (openGroup === "distance" || radiusMi != null) && { color: "#FFF" },
-                ]}
-              >
-                {radiusMi ? `Within ${radiusMi} mi` : "Distance"}
-              </Text>
-              <Ionicons
-                name={openGroup === "distance" ? "chevron-up" : "chevron-down"}
-                size={12}
-                color={openGroup === "distance" || radiusMi != null ? "#FFF" : colors.textSecondary}
-              />
-            </Pressable>
-            <Pressable
-              style={[styles.chip, (openGroup === "drive" || driveMin != null) && styles.chipActive]}
-              onPress={() => setOpenGroup(openGroup === "drive" ? null : "drive")}
-            >
-              <Text
-                style={[
-                  styles.chipText,
-                  (openGroup === "drive" || driveMin != null) && { color: "#FFF" },
-                ]}
-              >
-                {driveMin ? `≈ ${driveMin} min drive` : "Est. drive time"}
-              </Text>
-              <Ionicons
-                name={openGroup === "drive" ? "chevron-up" : "chevron-down"}
-                size={12}
-                color={openGroup === "drive" || driveMin != null ? "#FFF" : colors.textSecondary}
-              />
-            </Pressable>
-            {activeCount > 0 && (
-              <Pressable
-                style={styles.chip}
-                onPress={() => {
-                  setSelected(new Set());
-                  setRadiusMi(null);
-                  setDriveMin(null);
-                  setOpenGroup(null);
-                }}
-              >
-                <Text style={styles.chipText}>Clear</Text>
+        <MapControl glass={glass} label="List view" text="List view"
+          selected={panel === "list"} onPress={openList} />
+      </View>
+
+      {panel !== "search" && (
+        <View style={[styles.mapTools, { top: insets.top + 62 }]} pointerEvents="box-none">
+          <View style={styles.layerSlot} pointerEvents="box-none">
+            {listLayer && panel !== "list" && (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Clear list layer, ${listLayer.title}`}
+                onPress={() => setActiveLayer(null)} style={styles.listLayer}>
+                <MapMaterial glass={glass} />
+                <Ionicons name="layers-outline" size={18} color="#EBCB87" />
+                <Text style={styles.listLayerTitle} numberOfLines={1}>{listLayer.title}</Text>
+                <Ionicons name="close" size={18} color="#FFFFFF" />
               </Pressable>
             )}
-          </ScrollView>
-        )}
-        {openedGroup && query.length === 0 && (
-          <View style={styles.filterMenu}>
-            {openedGroup.options.map((o) => {
-              const on = selected.has(o.key);
-              return (
-                <Pressable key={o.key} style={styles.filterRow} onPress={() => toggleFilter(o.key)}>
-                  <Ionicons
-                    name={on ? "checkbox" : "square-outline"}
-                    size={20}
-                    color={on ? colors.primary : colors.textSecondary}
-                  />
-                  <Text style={type.body}>{o.label}</Text>
-                </Pressable>
-              );
-            })}
           </View>
-        )}
-        {openGroup === "distance" && query.length === 0 && (
-          <View style={styles.filterMenu}>
-            {[25, 50, 100].map((mi) => {
-              const on = radiusMi === mi;
-              return (
-                <Pressable key={mi} style={styles.filterRow} onPress={() => pickRadius(mi)}>
-                  <Ionicons
-                    name={on ? "radio-button-on" : "radio-button-off"}
-                    size={20}
-                    color={on ? colors.primary : colors.textSecondary}
-                  />
-                  <Text style={type.body}>Within {mi} miles</Text>
-                </Pressable>
-              );
-            })}
+          <View style={styles.controls} pointerEvents="box-none">
+            <MapControl glass={glass} label={activeCount ? `Filters, ${activeCount} applied` : "Filters"}
+              text={activeCount ? `Filters · ${activeCount}` : "Filters"} selected={activeCount > 0}
+              onPress={() => { closePanel(); setPanel("filters"); }}
+            />
+            {!!env.exploreAerialTileUrl && (
+              <MapControl glass={glass} label="Aerial imagery" icon="layers-outline" selected={showAerial}
+                onPress={() => setShowAerial((current) => !current)} />
+            )}
+            <MapControl glass={glass} label="Find my location" icon={locBusy ? "hourglass-outline" : "locate-outline"}
+              onPress={nearMe} disabled={locBusy} />
           </View>
-        )}
-        {openGroup === "drive" && query.length === 0 && (
-          <View style={styles.filterMenu}>
-            {DRIVE_FILTERS.map((min) => {
-              const on = driveMin === min;
-              return (
-                <Pressable key={min} style={styles.filterRow} onPress={() => pickDrive(min)}>
-                  <Ionicons
-                    name={on ? "radio-button-on" : "radio-button-off"}
-                    size={20}
-                    color={on ? colors.primary : colors.textSecondary}
-                  />
-                  <Text style={type.body}>Within ≈ {min} min drive</Text>
-                </Pressable>
-              );
-            })}
-            <Text style={[type.caption, { fontSize: 10, marginTop: 2 }]}>
-              Estimated from straight-line distance — not routing or traffic.
-            </Text>
-          </View>
-        )}
-        {results.length === 0 && deferredQuery.trim().length >= 2 && (
+        </View>
+      )}
+
+      <View style={[styles.searchWrap, { top: insets.top + 62 }]} pointerEvents="box-none">
+        {panel === "search" && deferredQuery.length > 0 && results.length === 0 && (
           <View style={[styles.results, { padding: spacing.md }]}>
-            <Text style={type.caption}>No courses or towns match "{deferredQuery.trim()}". Try part of the name, or a town.</Text>
+            <Text accessibilityLiveRegion="polite" style={styles.resultMeta}>
+              {deferredQuery.length === 1 ? "Type another letter to search." :
+                `No courses or destinations match “${deferredQuery}”.`}
+            </Text>
           </View>
         )}
         {results.length > 0 && (
@@ -646,10 +647,10 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
                 const avg = ratingBySlug?.get(item.pin.slug);
                 const flag = flaggedPlaces?.[item.pin.slug];
                 return (
-                  <Pressable style={[styles.resultRow, styles.resultRowBetween]} onPress={() => pickResult(item)}>
+                  <Pressable accessibilityRole="button" style={[styles.resultRow, styles.resultRowBetween]} onPress={() => pickResult(item)}>
                     <View style={{ flex: 1 }}>
                       <Text style={type.body} numberOfLines={1}>{item.pin.name}</Text>
-                      <Text style={type.caption}>{[item.pin.city, item.pin.region].filter(Boolean).join(", ")}</Text>
+                      <Text style={styles.resultMeta}>{[item.pin.city, item.pin.region].filter(Boolean).join(", ")}</Text>
                     </View>
                     {(avg !== undefined || flag) && (
                       <View style={{ alignItems: "flex-end", gap: 2 }}>
@@ -662,7 +663,8 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
               }
               if (item.kind === "city") {
                 return (
-                  <Pressable style={[styles.resultRow, styles.resultRowBetween]} onPress={() => pickResult(item)}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`${item.city}, ${item.region}`}
+                    style={[styles.resultRow, styles.resultRowBetween]} onPress={() => pickResult(item)}>
                     <View style={styles.resultRowLeft}>
                       <Ionicons name="location-outline" size={16} color={colors.textSecondary} />
                       <Text style={type.body} numberOfLines={1}>{item.city}, {item.region}</Text>
@@ -672,7 +674,8 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
               }
               if (item.kind === "region") {
                 return (
-                  <Pressable style={[styles.resultRow, styles.resultRowBetween]} onPress={() => pickResult(item)}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={item.regionName}
+                    style={[styles.resultRow, styles.resultRowBetween]} onPress={() => pickResult(item)}>
                     <View style={styles.resultRowLeft}>
                       <Ionicons name="flag-outline" size={16} color={colors.textSecondary} />
                       <Text style={type.body} numberOfLines={1}>{item.regionName}</Text>
@@ -681,7 +684,8 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
                 );
               }
               return (
-                <Pressable style={[styles.resultRow, styles.resultRowBetween]} onPress={() => pickResult(item)}>
+                <Pressable accessibilityRole="button" accessibilityLabel={`${item.label}, ${item.count} ${skin.vocab.places}`}
+                  style={[styles.resultRow, styles.resultRowBetween]} onPress={() => pickResult(item)}>
                   <View style={styles.resultRowLeft}>
                     <Ionicons name="funnel-outline" size={16} color={colors.textSecondary} />
                     <Text style={type.body} numberOfLines={1}>{item.label}</Text>
@@ -694,37 +698,100 @@ export function ExploreMap({ focus }: { focus?: ExploreFocus | null }) {
         )}
       </View>
 
-      {!preview && (
-        <Pressable style={styles.whereToPlay} onPress={() => router.push("/where-to-play")}>
-          <Ionicons name="golf-outline" size={17} color={colors.primary} />
-          <Text style={styles.whereToPlayText}>Where should I play?</Text>
-        </Pressable>
-      )}
+      <View pointerEvents="none" style={[styles.mapCredit, { bottom: ornamentBottom + 13 }]}>
+        <Text style={styles.mapCreditText}>MapLibre</Text>
+      </View>
 
-      <Pressable style={styles.nearMe} onPress={nearMe} disabled={locBusy}>
-        <Ionicons name={locBusy ? "hourglass" : "locate"} size={22} color={colors.primary} />
-      </Pressable>
-
-      {preview && (
-        <PreviewCard
-          pin={preview}
-          ratingBySlug={ratingBySlug}
-          flaggedBySlug={flaggedPlaces}
-          onClose={() => setPreview(null)}
-        />
+      {preview && !panel && (
+        <View style={[styles.previewAnchor, { bottom: previewBottom }]}
+          onLayout={(event) => setPreviewHeight(event.nativeEvent.layout.height)}>
+          <PreviewCard
+            key={preview.slug}
+            pin={preview}
+            glass={glass}
+            ratingBySlug={ratingBySlug}
+            flaggedBySlug={flaggedPlaces}
+            onClose={() => setPreview(null)}
+          />
+        </View>
       )}
+      {!panel && !preview && activeCount > 0 && mapPins.length === 0 && (
+        <View pointerEvents="none" style={[styles.emptyFilterMessage, { bottom: previewBottom + 45 }]}>
+          <MapMaterial glass={glass} />
+          <Text accessibilityLiveRegion="polite" style={styles.listLayerTitle}>No courses match these filters</Text>
+        </View>
+      )}
+      {panel === "filters" && (
+        <ExploreMapFiltersSheet applied={appliedFilters} groups={filterGroups} listTitle={listLayer?.title}
+          onApply={applyFilters} onClose={closePanel} />
+      )}
+      <ExploreMapListSheet
+        key={session?.user.id ?? "guest"}
+        visible={panel === "list"}
+        userId={session?.user.id}
+        nearby={nearby}
+        onClose={closePanel}
+        onSignIn={(reason) => { closePanel(); requireSignIn(reason); }}
+        onNearbyFinder={() => {
+          closePanel();
+          router.push({ pathname: "/where-to-play", params: { nearby: "1" } });
+        }}
+        onCourse={(slug) => {
+          const pin = pins.find((course) => course.slug === slug);
+          if (pin) pickResult({ kind: "place", pin });
+          else {
+            closePanel();
+            router.push({ pathname: "/place/[slug]", params: { slug } });
+          }
+        }}
+        onLayer={showListLayer}
+      />
     </View>
   );
+}
+
+function MapMaterial({ glass, panel = false }: { glass: boolean; panel?: boolean }) {
+  if (!glass) {
+    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.solidMaterial, panel && styles.solidPanel]} />;
+  }
+
+  return <GlassView
+    pointerEvents="none"
+    style={[StyleSheet.absoluteFill, panel ? styles.panelMaterial : styles.controlMaterial]}
+    glassEffectStyle={panel ? "regular" : "clear"}
+    colorScheme="dark"
+    tintColor={panel ? "rgba(28, 46, 40, 0.42)" : "rgba(24, 39, 36, 0.28)"}
+  />;
+}
+
+function MapControl({ glass, label, icon, text, selected, disabled, onPress }: {
+  glass: boolean;
+  label: string;
+  icon?: React.ComponentProps<typeof Ionicons>["name"];
+  text?: string;
+  selected?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={label}
+    accessibilityState={{ selected, disabled }} disabled={disabled}
+    onPress={onPress}
+    style={({ pressed }) => [styles.mapControl, text && styles.mapControlTextButton, pressed && styles.pressed]}>
+    <MapMaterial glass={glass} />
+    {icon ? <Ionicons name={icon} size={22} color={selected ? "#EBCB87" : "#FFFFFF"} /> : <Text style={[styles.mapControlText, selected && styles.selectedControlText]}>{text}</Text>}
+  </Pressable>;
 }
 
 /** Bottom sheet shown on pin tap: glance, quick-log, or open the full page. */
 function PreviewCard({
   pin,
+  glass,
   ratingBySlug,
   flaggedBySlug,
   onClose,
 }: {
   pin: Pin;
+  glass: boolean;
   ratingBySlug: Map<string, number> | undefined;
   flaggedBySlug: Record<string, FlaggedPlace> | undefined;
   onClose: () => void;
@@ -738,18 +805,17 @@ function PreviewCard({
   // that removed usePlaceRating from this screen).
   const rating = ratingBySlug?.get(pin.slug);
   const flag = flaggedBySlug?.[pin.slug];
-  const upsert = useUpsertLog();
+  const logPlay = useMarkCoursePlayed();
   const requireSignIn = useRequireSignIn();
   const [saveOpen, setSaveOpen] = useState(false);
   const myLog = logs?.find((l) => l.place.slug === pin.slug);
-  const busy = !place || upsert.isPending;
+  const busy = !place || logPlay.pending;
 
   // Played is one-way here: re-tapping must not rewrite the log (that would
   // wipe the rating). Un-marking lives on the course page, behind a confirm.
   const markPlayed = () => {
     if (!place || myLog?.status === "visited") return;
-    if (!requireSignIn("Sign in to log courses you've played.")) return;
-    upsert.mutate({ placeId: place.id, status: "visited", note: myLog?.note ?? null });
+    void logPlay.mark(place);
   };
   const openSave = () => {
     if (!place) return;
@@ -757,68 +823,55 @@ function PreviewCard({
     setSaveOpen(true);
   };
 
+  const openActions = () => {
+    Alert.alert(pin.name, undefined, [
+      ...(busy ? [] : [
+        ...(myLog?.status === "visited" ? [] : [{ text: "Mark as played", onPress: markPlayed }]),
+        { text: myLog?.status === "want" ? "Manage saved course" : "Save course", onPress: openSave },
+      ]),
+      { text: "Dismiss preview", onPress: onClose },
+      { text: "Cancel", style: "cancel" },
+    ]);
+  };
+
   return (
     <View style={styles.preview}>
-      <PlacePhoto slug={pin.slug} height={120} style={{ marginBottom: spacing.sm }} />
-      <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
-        <View style={{ flex: 1 }}>
-          <Text style={type.heading} numberOfLines={1}>{pin.name}</Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: 2 }}>
-            <Text style={type.caption}>
-              {[place?.city, pin.region].filter(Boolean).join(", ")}
-            </Text>
-            {rating !== undefined && <RatingReadout avg={rating} />}
-            {flag && <FlaggedIndicator flag={flag} />}
-          </View>
+      <MapMaterial glass={glass} panel />
+      <View style={styles.previewRow}>
+        <View style={styles.previewPhoto}>
+          <TripPhoto slug={pin.slug} height={90} placeholder />
         </View>
-        <Pressable onPress={onClose} hitSlop={10}>
-          <Ionicons name="close" size={20} color={colors.textSecondary} />
-        </Pressable>
-      </View>
-      <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.md }}>
-        <Pressable
-          style={[styles.previewButton, myLog?.status === "visited" && styles.previewButtonActive]}
-          disabled={busy}
-          onPress={markPlayed}
-        >
-          <Ionicons
-            name={myLog?.status === "visited" ? "checkmark-circle" : "checkmark-circle-outline"}
-            size={17}
-            color={myLog?.status === "visited" ? "#FFF" : colors.primary}
-          />
-          <Text style={[styles.previewButtonText, myLog?.status === "visited" && { color: "#FFF" }]}>
-            {skin.vocab.visited}
+        <View style={styles.previewCopy}>
+          <Text accessibilityRole="header" style={styles.previewTitle}>{pin.name}</Text>
+          <Text style={styles.previewCaption}>
+            {[place?.city ?? pin.city, pin.region].filter(Boolean).join(", ")}
           </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.previewWant, myLog?.status === "want" && styles.previewWantActive]}
-          disabled={busy}
-          onPress={openSave}
-          hitSlop={4}
-          accessibilityLabel="Save"
-        >
-          <Ionicons
-            name={myLog?.status === "want" ? "bookmark" : "bookmark-outline"}
-            size={18}
-            color={myLog?.status === "want" ? "#FFF" : colors.accent}
-          />
-        </Pressable>
-        <Pressable
-          style={styles.previewButton}
-          onPress={() => {
-            onClose();
-            router.push(`/place/${pin.slug}`);
-          }}
-        >
-          <Text style={styles.previewButtonText}>View</Text>
-          <Ionicons name="arrow-forward" size={15} color={colors.primary} />
-        </Pressable>
+          {(rating !== undefined || flag) && (
+            <View style={styles.previewIndicators}>
+              {rating !== undefined && <RatingReadout avg={rating} onMap />}
+              {flag && <FlaggedIndicator flag={flag} onMap />}
+            </View>
+          )}
+          <View style={styles.previewActions}>
+            <Pressable
+              style={styles.viewCourse}
+              accessibilityRole="button"
+              accessibilityLabel="View course"
+              onPress={() => {
+                onClose();
+                router.push(`/place/${pin.slug}`);
+              }}
+            >
+              <Text style={styles.viewCourseText}>View course</Text>
+              <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+            </Pressable>
+            <Pressable style={styles.previewMore} accessibilityRole="button" accessibilityLabel="Course actions" onPress={openActions}>
+              <Ionicons name="ellipsis-horizontal" size={20} color="#FFFFFF" />
+            </Pressable>
+          </View>
+          {noRow && <Text style={styles.previewCaption}>Save and play logging are unavailable for this course.</Text>}
+        </View>
       </View>
-      {noRow && (
-        <Text style={[type.caption, { marginTop: spacing.sm }]}>
-          Full details for this course aren't available yet, so it can't be saved or logged.
-        </Text>
-      )}
       {place && (
         <SaveSheet visible={saveOpen} placeId={place.id} placeName={place.name} onClose={() => setSaveOpen(false)} />
       )}
@@ -827,70 +880,60 @@ function PreviewCard({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  searchWrap: { position: "absolute", top: spacing.md, left: spacing.md, right: spacing.md },
+  container: { flex: 1, backgroundColor: "#192421" },
+  toolbar: {
+    position: "absolute", left: 16, right: 16, height: 46,
+    flexDirection: "row", gap: spacing.sm, alignItems: "center",
+  },
+  mapTools: { position: "absolute", left: 16, right: 16, flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  layerSlot: { flex: 1, minWidth: 0 },
+  controls: { alignItems: "flex-end", gap: 10 },
+  mapControl: {
+    minWidth: 46, minHeight: 46, borderRadius: 23, paddingHorizontal: 10, paddingVertical: 8,
+    alignItems: "center", justifyContent: "center",
+  },
+  mapControlTextButton: { minWidth: 58 },
+  mapControlText: { color: "#FFFFFF", fontSize: 16, fontWeight: "500" },
+  selectedControlText: { color: "#EBCB87" },
+  controlMaterial: { borderRadius: 23 },
+  panelMaterial: { borderRadius: 24 },
+  solidMaterial: { backgroundColor: "#243632", borderRadius: 23 },
+  solidPanel: { backgroundColor: "#22342F", borderRadius: 24 },
+  pressed: { transform: [{ scale: 0.96 }] },
+  mapCredit: { position: "absolute", right: 42, backgroundColor: "rgba(22,32,29,0.80)", borderRadius: 5, paddingHorizontal: 5, paddingVertical: 2 },
+  mapCreditText: { color: "#F5F6F7", fontWeight: "500", fontSize: 10 },
+  searchWrap: { position: "absolute", left: 16, right: 76 },
+  listLayer: {
+    alignSelf: "flex-start", maxWidth: "100%", minHeight: 44, flexDirection: "row",
+    alignItems: "center", paddingHorizontal: 12, gap: spacing.sm,
+  },
+  listLayerTitle: { flexShrink: 1, color: "#FFFFFF", fontSize: 14, fontWeight: "600" },
+  emptyFilterMessage: { position: "absolute", alignSelf: "center", paddingVertical: 10, paddingHorizontal: 16 },
   searchBox: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    backgroundColor: colors.surface,
-    borderRadius: radii.control,
-    paddingHorizontal: spacing.md,
-    height: 44,
-    borderWidth: 1,
-    borderColor: colors.hairline,
+    paddingStart: 12,
+    paddingEnd: 3,
+    height: 46,
   },
-  searchInput: { flex: 1, fontSize: 16, color: colors.textPrimary },
-  chip: {
-    flexDirection: "row",
-    gap: 5,
-    paddingHorizontal: spacing.md,
-    height: 32,
-    borderRadius: radii.card,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-  },
-  chipActive: { backgroundColor: colors.primary },
-  chipText: { fontSize: 13, fontWeight: "600", color: colors.textPrimary },
-  filterMenu: {
-    marginTop: spacing.xs,
-    backgroundColor: colors.surface,
-    borderRadius: radii.card,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-  },
-  filterHeader: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: colors.textSecondary,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-    marginTop: spacing.sm,
-    marginBottom: 2,
-  },
-  filterRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    paddingVertical: 7,
-  },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 44, fontSize: 15, color: "#FFFFFF", padding: 0 },
+  clearSearch: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   results: {
     marginTop: spacing.xs,
-    backgroundColor: colors.surface,
-    borderRadius: radii.control,
+    backgroundColor: tripColors.surface,
+    borderRadius: 16,
     maxHeight: 280,
   },
   resultRow: {
+    minHeight: 44,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "#E7E7E3",
+    borderBottomColor: tripColors.divider,
   },
+  resultMeta: { fontSize: 13, color: tripColors.secondary },
   resultRowBetween: {
     flexDirection: "row",
     alignItems: "center",
@@ -905,68 +948,16 @@ const styles = StyleSheet.create({
   },
   rating: { flexDirection: "row", alignItems: "center", gap: 4 },
   conditionIndicator: { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: 140 },
-  preview: {
-    position: "absolute",
-    left: spacing.md,
-    right: spacing.md,
-    bottom: spacing.lg,
-    backgroundColor: colors.surface,
-    borderRadius: radii.card,
-    padding: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-  },
-  previewButton: {
-    flex: 1,
-    flexDirection: "row",
-    gap: 6,
-    height: 42,
-    borderRadius: radii.control,
-    borderWidth: 1.5,
-    borderColor: colors.primary,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.surface,
-  },
-  previewButtonActive: { backgroundColor: colors.primary },
-  previewButtonText: { fontSize: 14, fontWeight: "700", color: colors.primary },
-  previewWant: {
-    width: 46,
-    height: 42,
-    borderRadius: radii.control,
-    borderWidth: 1.5,
-    borderColor: colors.accent,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.surface,
-  },
-  previewWantActive: { backgroundColor: colors.accentFill, borderColor: colors.accent },
-  whereToPlay: {
-    position: "absolute",
-    left: spacing.md,
-    bottom: spacing.lg + 110,
-    height: 48,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.card,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-  },
-  whereToPlayText: { fontSize: 14, fontWeight: "700", color: colors.primary },
-  nearMe: {
-    position: "absolute",
-    right: spacing.md,
-    bottom: spacing.lg + 110,
-    width: 48,
-    height: 48,
-    borderRadius: radii.card,
-    backgroundColor: colors.surface,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: colors.hairline,
-  },
+  previewAnchor: { position: "absolute", left: 10, right: 10 },
+  preview: { borderRadius: 24, padding: 14 },
+  previewRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  previewPhoto: { width: "29%", maxWidth: 123, borderRadius: 13, overflow: "hidden", backgroundColor: "#DCE2DF" },
+  previewCopy: { flex: 1 },
+  previewTitle: { color: "#FFFFFF", fontSize: 20, fontWeight: "500", paddingTop: 1 },
+  previewCaption: { fontSize: 13, color: "#E3EBE7", marginTop: 3 },
+  previewIndicators: { marginTop: 4, flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  previewActions: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  previewMore: { width: 44, height: 44, marginRight: -8, alignItems: "center", justifyContent: "center" },
+  viewCourse: { minHeight: 44, flexDirection: "row", gap: 8, alignItems: "center", alignSelf: "flex-start" },
+  viewCourseText: { color: "#FFFFFF", fontSize: 15, fontWeight: "500" },
 });

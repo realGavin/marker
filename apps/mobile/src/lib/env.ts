@@ -10,6 +10,8 @@ export const env = {
   tileUrl:
     process.env.EXPO_PUBLIC_TILE_URL ??
     "http://127.0.0.1:8082/basemap-us/{z}/{x}/{y}.mvt",
+  /** Optional self-hosted USGS/NAIP-derived XYZ tiles for the Explore aerial view. */
+  exploreAerialTileUrl: process.env.EXPO_PUBLIC_EXPLORE_AERIAL_TILE_URL ?? "",
   /** Aerial photo endpoint; {slug} is replaced per place. Empty = no photos. */
   photoUrl: process.env.EXPO_PUBLIC_PHOTO_URL ?? "",
   /**

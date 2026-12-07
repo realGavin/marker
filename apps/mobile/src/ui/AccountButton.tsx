@@ -1,5 +1,6 @@
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
+import { Text } from "./Typography";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useAuth } from "../providers/auth";
@@ -11,10 +12,24 @@ import { colors, spacing } from "./theme";
  * settings live behind it instead of in the tab bar. Guests get "Sign in".
  * A dot shows pending friend requests, which used to badge the Profile tab.
  */
-export function AccountButton() {
+export function AccountButton({ inExplore = false, onDark = false }: { inExplore?: boolean; onDark?: boolean }) {
   const router = useRouter();
   const { session } = useAuth();
   const { data: requests } = useFriendRequests();
+
+  if (inExplore || onDark) {
+    return (
+      <Pressable
+        style={styles.explore}
+        onPress={() => router.push(session ? "/profile" : "/sign-in")}
+        accessibilityRole="button"
+        accessibilityLabel={session ? "Profile and settings" : "Sign in"}
+      >
+        <Ionicons name="person-outline" size={25} color={onDark ? "#FFFFFF" : colors.primary} />
+        {!!session && !!requests?.length && <View style={styles.dot} />}
+      </Pressable>
+    );
+  }
 
   if (!session) {
     return (
@@ -38,6 +53,7 @@ export function AccountButton() {
 
 const styles = StyleSheet.create({
   avatar: { marginRight: spacing.md },
+  explore: { width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
   dot: {
     position: "absolute",
     top: 1,

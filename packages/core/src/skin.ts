@@ -128,6 +128,7 @@ export interface TripTemplate {
   description: string;
   days: number;
   placeSlugs: string[];
+  booking?: { label: string; url: string };
 }
 
 /**

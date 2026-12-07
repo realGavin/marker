@@ -1,0 +1,567 @@
+{
+  "$description": "Marker v1 design handoff. Dimension numerics map to logical iOS points in React Native. A token is a design reference until adopted by the app.",
+  "palette": {
+    "$type": "color",
+    "canvas": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.9607843137254902,
+          0.9647058823529412,
+          0.9686274509803922
+        ],
+        "hex": "#F5F6F7"
+      }
+    },
+    "white": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "hex": "#FFFFFF"
+      }
+    },
+    "ink": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.09803921568627451,
+          0.10588235294117647,
+          0.11372549019607843
+        ],
+        "hex": "#191B1D"
+      }
+    },
+    "secondaryInk": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.3176470588235294,
+          0.33725490196078434,
+          0.36470588235294116
+        ],
+        "hex": "#51565D"
+      }
+    },
+    "divider": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.8549019607843137,
+          0.8666666666666667,
+          0.8823529411764706
+        ],
+        "hex": "#DADDE1"
+      }
+    },
+    "editorialCharcoal": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.14901960784313725,
+          0.19607843137254902,
+          0.1843137254901961
+        ],
+        "hex": "#26322F"
+      }
+    },
+    "brassText": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.4627450980392157,
+          0.34901960784313724,
+          0.12156862745098039
+        ],
+        "hex": "#76591F"
+      }
+    },
+    "brassAccent": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.5490196078431373,
+          0.42745098039215684,
+          0.20784313725490197
+        ],
+        "hex": "#8C6D35"
+      }
+    },
+    "brassFill": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.5137254901960784,
+          0.396078431372549,
+          0.14901960784313725
+        ],
+        "hex": "#836526"
+      }
+    },
+    "collectorBlack": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.0784313725490196,
+          0.0784313725490196,
+          0.0784313725490196
+        ],
+        "hex": "#141414"
+      }
+    },
+    "collectorGold": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.788235294117647,
+          0.6352941176470588,
+          0.15294117647058825
+        ],
+        "hex": "#C9A227"
+      }
+    },
+    "mapMarker": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.6549019607843137,
+          0.5215686274509804,
+          0.2627450980392157
+        ],
+        "hex": "#A78543"
+      }
+    },
+    "mapPanel": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.13333333333333333,
+          0.20392156862745098,
+          0.1843137254901961
+        ],
+        "hex": "#22342F"
+      }
+    },
+    "mapMetadata": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.8901960784313725,
+          0.9215686274509803,
+          0.9058823529411765
+        ],
+        "hex": "#E3EBE7"
+      }
+    },
+    "visitedGreen": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.17254901960784313,
+          0.37254901960784315,
+          0.28627450980392155
+        ],
+        "hex": "#2C5F49"
+      }
+    },
+    "mapControlFallback": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.1411764705882353,
+          0.21176470588235294,
+          0.19607843137254902
+        ],
+        "hex": "#243632"
+      }
+    }
+  },
+  "color": {
+    "$type": "color",
+    "canvas": {
+      "$value": "{palette.canvas}"
+    },
+    "surface": {
+      "$value": "{palette.white}"
+    },
+    "text": {
+      "$value": "{palette.ink}"
+    },
+    "textSecondary": {
+      "$value": "{palette.secondaryInk}"
+    },
+    "divider": {
+      "$value": "{palette.divider}"
+    },
+    "textOnMedia": {
+      "$value": "{palette.white}"
+    },
+    "heroFallback": {
+      "$value": "{palette.editorialCharcoal}"
+    },
+    "activeLabel": {
+      "$value": "{palette.brassText}"
+    },
+    "accentDecoration": {
+      "$value": "{palette.brassAccent}"
+    },
+    "accentAction": {
+      "$value": "{palette.brassFill}"
+    },
+    "textOnAccentAction": {
+      "$value": "{palette.white}"
+    },
+    "collectorSurface": {
+      "$value": "{palette.collectorBlack}"
+    },
+    "collectorAccent": {
+      "$value": "{palette.collectorGold}"
+    },
+    "mapPin": {
+      "$value": "{palette.mapMarker}"
+    },
+    "visitedPin": {
+      "$value": "{palette.visitedGreen}"
+    },
+    "savedPin": {
+      "$value": "{palette.collectorGold}"
+    },
+    "mapPanelFallback": {
+      "$value": "{palette.mapPanel}"
+    },
+    "mapPanelMetadata": {
+      "$value": "{palette.mapMetadata}"
+    },
+    "mapControlFallback": {
+      "$value": "{palette.mapControlFallback}"
+    }
+  },
+  "spacing": {
+    "$type": "dimension",
+    "xs": {
+      "$value": {
+        "value": 4,
+        "unit": "px"
+      }
+    },
+    "sm": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "md": {
+      "$value": {
+        "value": 16,
+        "unit": "px"
+      }
+    },
+    "lg": {
+      "$value": {
+        "value": 24,
+        "unit": "px"
+      }
+    },
+    "xl": {
+      "$value": {
+        "value": 32,
+        "unit": "px"
+      }
+    },
+    "page": {
+      "$value": {
+        "value": 20,
+        "unit": "px"
+      }
+    },
+    "section": {
+      "$value": {
+        "value": 28,
+        "unit": "px"
+      }
+    }
+  },
+  "radius": {
+    "$type": "dimension",
+    "photoTile": {
+      "$value": {
+        "value": 12,
+        "unit": "px"
+      }
+    },
+    "collectorCard": {
+      "$value": {
+        "value": 12,
+        "unit": "px"
+      }
+    },
+    "glassControl": {
+      "$value": {
+        "value": 15,
+        "unit": "px"
+      }
+    },
+    "mapControl": {
+      "$value": {
+        "value": 23,
+        "unit": "px"
+      }
+    },
+    "mapPreview": {
+      "$value": {
+        "value": 24,
+        "unit": "px"
+      }
+    },
+    "tabDock": {
+      "$value": {
+        "value": 25,
+        "unit": "px"
+      }
+    }
+  },
+  "size": {
+    "$type": "dimension",
+    "touchMinimum": {
+      "$value": {
+        "value": 44,
+        "unit": "px"
+      }
+    },
+    "primaryAction": {
+      "$value": {
+        "value": 50,
+        "unit": "px"
+      }
+    },
+    "mapControl": {
+      "$value": {
+        "value": 46,
+        "unit": "px"
+      }
+    },
+    "tabDockHeight": {
+      "$value": {
+        "value": 62,
+        "unit": "px"
+      }
+    },
+    "tabDockInset": {
+      "$value": {
+        "value": 15,
+        "unit": "px"
+      }
+    },
+    "tabDockBottomMinimum": {
+      "$value": {
+        "value": 10,
+        "unit": "px"
+      }
+    }
+  },
+  "type": {
+    "family": {
+      "$type": "fontFamily",
+      "$value": "Manrope",
+      "$description": "Locally bundled Manrope for Marker content. Native iOS font remains in the wordmark and collector card."
+    },
+    "wordmark": {
+      "size": {
+        "$type": "dimension",
+        "$value": {
+          "value": 37,
+          "unit": "px"
+        }
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": 800
+      }
+    },
+    "screenTitle": {
+      "size": {
+        "$type": "dimension",
+        "$value": {
+          "value": 34,
+          "unit": "px"
+        }
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": 500
+      }
+    },
+    "featureTitle": {
+      "size": {
+        "$type": "dimension",
+        "$value": {
+          "value": 30,
+          "unit": "px"
+        }
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": 300
+      }
+    },
+    "sectionTitle": {
+      "size": {
+        "$type": "dimension",
+        "$value": {
+          "value": 22,
+          "unit": "px"
+        }
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": 700
+      }
+    },
+    "mapCourseTitle": {
+      "size": {
+        "$type": "dimension",
+        "$value": {
+          "value": 20,
+          "unit": "px"
+        }
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": 500
+      }
+    },
+    "rowTitle": {
+      "size": {
+        "$type": "dimension",
+        "$value": {
+          "value": 16,
+          "unit": "px"
+        }
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": 600
+      }
+    },
+    "body": {
+      "size": {
+        "$type": "dimension",
+        "$value": {
+          "value": 16,
+          "unit": "px"
+        }
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": 400
+      }
+    },
+    "action": {
+      "size": {
+        "$type": "dimension",
+        "$value": {
+          "value": 16,
+          "unit": "px"
+        }
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": 600
+      }
+    },
+    "caption": {
+      "size": {
+        "$type": "dimension",
+        "$value": {
+          "value": 13,
+          "unit": "px"
+        }
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": 400
+      }
+    },
+    "tab": {
+      "size": {
+        "$type": "dimension",
+        "$value": {
+          "value": 11,
+          "unit": "px"
+        }
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": 600
+      }
+    },
+    "collectorStat": {
+      "size": {
+        "$type": "dimension",
+        "$value": {
+          "value": 26,
+          "unit": "px"
+        }
+      },
+      "weight": {
+        "$type": "fontWeight",
+        "$value": 200
+      }
+    }
+  },
+  "glass": {
+    "$description": "Tint inputs to native materials. Sampled glass colors depend on the content behind them.",
+    "$type": "color",
+    "tabDockTint": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "hex": "#FFFFFF",
+        "alpha": 0.22
+      }
+    },
+    "heroControlTint": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.09803921568627451,
+          0.1450980392156863,
+          0.13333333333333333
+        ],
+        "hex": "#192522",
+        "alpha": 0.35
+      }
+    },
+    "mapControlTint": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.09411764705882353,
+          0.15294117647058825,
+          0.1411764705882353
+        ],
+        "hex": "#182724",
+        "alpha": 0.28
+      }
+    },
+    "mapPreviewTint": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.10980392156862745,
+          0.1803921568627451,
+          0.1568627450980392
+        ],
+        "hex": "#1C2E28",
+        "alpha": 0.42
+      }
+    }
+  }
+}

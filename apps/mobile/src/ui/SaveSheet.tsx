@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Text } from "./Typography";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Haptics from "expo-haptics";
@@ -15,7 +16,7 @@ import {
   useMyLogs,
   usePlaceListIds,
   useRemoveFromList,
-  useUpsertLog,
+  useSaveTripCourses,
 } from "../lib/data";
 import { usePurchases } from "../providers/purchases";
 import { trackCourseEvent } from "../lib/events";
@@ -37,18 +38,20 @@ export function SaveSheet({
   placeId,
   placeName,
   onClose,
+  moveFromWant = false,
 }: {
   visible: boolean;
   placeId: string;
   placeName: string;
   onClose: () => void;
+  moveFromWant?: boolean;
 }) {
   const router = useRouter();
   const { isPro } = usePurchases();
   const { data: logs, isFetching: logsFetching, refetch: refetchLogs } = useMyLogs();
   const { data: lists } = useLists();
-  const { data: inLists } = usePlaceListIds(visible ? placeId : undefined);
-  const upsert = useUpsertLog();
+  const { data: inLists, isError: membershipError, refetch: refetchMembership } = usePlaceListIds(visible ? placeId : undefined);
+  const saveDefault = useSaveTripCourses();
   const remove = useDeleteLog();
   const addToList = useAddToList();
   const removeFromList = useRemoveFromList();
@@ -57,68 +60,81 @@ export function SaveSheet({
   const myLog = logs?.find((l) => l.place_id === placeId);
   const status = myLog?.status;
   const myLists = (lists ?? []).filter((l) => l.owner_id !== null);
+  const busy = saveDefault.isPending || remove.isPending || addToList.isPending || removeFromList.isPending || createList.isPending;
   const listSet = new Set(inLists ?? []);
 
-  // Save into "Want to play" the moment the sheet opens on a course that isn't
-  // saved anywhere yet — once per opening. Waits for a FRESH log read (the
-  // cached one may predate a Played log from another device, and a "want"
-  // upsert would wipe its rating) and for the course's list memberships (a
-  // course kept only in a list must not be pushed back into Want to play).
   const autoSaved = useRef(false);
   const refetched = useRef(false);
+  const savingError = () => Alert.alert("Couldn’t save course", "Check your connection and try again.");
+  const saveToWant = () => saveDefault.mutate([placeId], {
+    onSuccess: () => {
+      trackCourseEvent(placeId, "save");
+      Haptics.selectionAsync().catch(() => {});
+    },
+    onError: savingError,
+  });
+
+  // Public editorial memberships are visible through RLS and do not count as saves.
   useEffect(() => {
     if (!visible) {
       autoSaved.current = false;
       refetched.current = false;
       return;
     }
+    if (moveFromWant) return;
     if (!refetched.current) {
       refetched.current = true;
-      refetchLogs();
+      void refetchLogs();
       return;
     }
-    if (autoSaved.current || logsFetching || !logs || inLists === undefined) return;
+    if (autoSaved.current || logsFetching || !logs || !lists || inLists === undefined) return;
     autoSaved.current = true;
-    if (!myLog && inLists.length === 0) {
-      upsert.mutate(
-        { placeId, status: "want" },
-        { onSuccess: () => trackCourseEvent(placeId, "save") },
-      );
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    }
+    if (!myLog && !myLists.some((list) => listSet.has(list.id))) saveToWant();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, logsFetching, logs, inLists]);
+  }, [visible, logsFetching, logs, lists, inLists, moveFromWant]);
 
   const toggleWant = () => {
-    if (status === "visited") return;
-    if (status === "want") remove.mutate(placeId);
-    else upsert.mutate({ placeId, status: "want", note: myLog?.note ?? null }, { onSuccess: () => trackCourseEvent(placeId, "save") });
+    if (status === "visited" || busy) return;
+    if (status === "want") remove.mutate({ placeId, status: "want" }, { onError: savingError });
+    else saveToWant();
+  };
+
+  const addToShortlist = async (listId: string) => {
+    if (!listSet.has(listId)) await addToList.mutateAsync({ listId, placeId });
+    if (moveFromWant) {
+      // Add first, so a failed move can never lose the saved course.
+      await remove.mutateAsync({ placeId, status: "want" });
+      onClose();
+    }
     Haptics.selectionAsync().catch(() => {});
   };
 
   const toggleList = (listId: string) => {
-    if (listSet.has(listId)) removeFromList.mutate({ listId, placeId });
-    else addToList.mutate({ listId, placeId });
-    Haptics.selectionAsync().catch(() => {});
+    if (busy) return;
+    if (!moveFromWant && listSet.has(listId)) {
+      removeFromList.mutate({ listId, placeId }, { onError: savingError });
+    } else {
+      void addToShortlist(listId).catch(savingError);
+    }
   };
 
   const newList = () => {
+    if (busy || !lists) return;
     if (!isPro && myLists.length >= FREE_LIST_LIMIT) {
       onClose();
       router.push("/paywall");
       return;
     }
-    Alert.prompt("New list", "Name your list", async (title) => {
+    Alert.prompt("New shortlist", "Name your shortlist", async (title) => {
       if (!title?.trim()) return;
       try {
         const listId = await createList.mutateAsync(title.trim());
-        addToList.mutate({ listId, placeId });
-        Haptics.selectionAsync().catch(() => {});
+        await addToShortlist(listId);
       } catch (e) {
         if (isListLimitError(e)) {
           onClose();
           router.push("/paywall");
-        } else Alert.alert("Couldn't create list", "Please try again.");
+        } else savingError();
       }
     });
   };
@@ -126,16 +142,21 @@ export function SaveSheet({
   const savedCount = (status === "want" ? 1 : 0) + myLists.filter((l) => listSet.has(l.id)).length;
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose} />
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={() => { if (!busy) onClose(); }}>
+      <Pressable style={styles.backdrop} onPress={busy ? undefined : onClose} />
       <View style={styles.sheet}>
         <View style={styles.grabber} />
-        <Text style={type.heading}>Save course</Text>
+        <Text style={type.heading}>{moveFromWant ? "Change shortlist" : "Save course"}</Text>
         <Text style={[type.caption, { marginBottom: spacing.md }]} numberOfLines={1}>
           {placeName}
         </Text>
 
         <ScrollView style={{ maxHeight: 360 }}>
+          {membershipError && (
+            <Pressable style={styles.row} accessibilityRole="button" onPress={() => void refetchMembership()}>
+              <Text style={type.caption}>Couldn’t load saved lists. Tap to try again.</Text>
+            </Pressable>
+          )}
           {status === "visited" ? (
             <View style={styles.row}>
               <Ionicons name="checkmark-done" size={22} color={colors.primary} />
@@ -145,7 +166,9 @@ export function SaveSheet({
               </View>
             </View>
           ) : (
-            <Pressable style={styles.row} onPress={toggleWant} disabled={!logs}>
+            <Pressable style={styles.row} accessibilityRole={moveFromWant ? "button" : "checkbox"}
+              accessibilityLabel={skin.vocab.wantTo} accessibilityState={{ checked: moveFromWant ? undefined : status === "want" }}
+              onPress={moveFromWant ? onClose : toggleWant} disabled={!logs || busy}>
               <Ionicons
                 name={status === "want" ? "checkbox" : "square-outline"}
                 size={22}
@@ -153,14 +176,16 @@ export function SaveSheet({
               />
               <Ionicons name="bookmark" size={16} color={colors.accent} />
               <Text style={[type.body, { flex: 1 }]}>{skin.vocab.wantTo}</Text>
-              {(upsert.isPending || remove.isPending) && <ActivityIndicator size="small" color={colors.primary} />}
+              {(saveDefault.isPending || remove.isPending) && <ActivityIndicator size="small" color={colors.primary} />}
             </Pressable>
           )}
 
           {myLists.map((l) => {
             const on = listSet.has(l.id);
             return (
-              <Pressable key={l.id} style={styles.row} onPress={() => toggleList(l.id)} disabled={!inLists}>
+              <Pressable key={l.id} style={styles.row} accessibilityRole={moveFromWant ? "button" : "checkbox"}
+                accessibilityLabel={l.title} accessibilityState={{ checked: moveFromWant ? undefined : on }}
+                onPress={() => toggleList(l.id)} disabled={!inLists || busy}>
                 <Ionicons
                   name={on ? "checkbox" : "square-outline"}
                   size={22}
@@ -174,9 +199,9 @@ export function SaveSheet({
             );
           })}
 
-          <Pressable style={styles.row} onPress={newList}>
+          <Pressable style={styles.row} accessibilityRole="button" onPress={newList} disabled={busy || !lists}>
             <Ionicons name="add" size={22} color={colors.accent} />
-            <Text style={[type.body, { color: colors.accent }]}>New list…</Text>
+            <Text style={[type.body, { color: colors.accent }]}>New shortlist</Text>
           </Pressable>
         </ScrollView>
 
@@ -185,7 +210,7 @@ export function SaveSheet({
             ? "Not saved"
             : `Saved to ${savedCount} ${savedCount === 1 ? "collection" : "collections"}`}
         </Text>
-        <Pressable style={styles.done} onPress={onClose}>
+        <Pressable style={styles.done} accessibilityRole="button" onPress={onClose} disabled={busy}>
           <Text style={styles.doneText}>Done</Text>
         </Pressable>
       </View>

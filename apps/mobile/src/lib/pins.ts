@@ -3,6 +3,8 @@
  * search work offline with zero network calls (flat-cost constraint).
  */
 import raw from "../../assets/data/pins.json";
+import { courseLayoutNames, reviewedExperienceStyleTags } from "./course-experiences";
+import { courseDisplayName } from "./course-history";
 
 export interface Pin {
   slug: string;
@@ -38,11 +40,14 @@ function normalizeTags(tags: string[]): string[] {
 
 export const pins: Pin[] = (raw as Tuple[]).map(([slug, name, lat, lng, region, tags, city]) => ({
   slug,
-  name,
+  name: courseDisplayName(slug, name),
   lat,
   lng,
   region,
-  tags: normalizeTags(tags ?? []),
+  tags: [...new Set([
+    ...normalizeTags(tags ?? []),
+    ...reviewedExperienceStyleTags(slug),
+  ])],
   city: city ?? null,
 }));
 
@@ -357,6 +362,7 @@ interface PinIx {
   name: string[];
   nameStr: string;
   nameCompact: string;
+  layouts: string[][];
   city: string[];
   cityStr: string;
   stateWords: string[];
@@ -385,6 +391,7 @@ function ensureSearchIndex() {
       name,
       nameStr: name.join(" "),
       nameCompact: name.join(""),
+      layouts: courseLayoutNames(p.slug).map(searchTokens),
       city,
       cityStr: city.join(" "),
       stateWords: searchTokens(CODE_TO_STATE_NAME[p.region] ?? ""),
@@ -411,7 +418,7 @@ function ensureSearchIndex() {
   stateByWords = new Map(US_STATE_LIST.map(([name, code]) => [searchTokens(name).join(" "), code]));
 }
 
-const kmBetween = (aLat: number, aLng: number, bLat: number, bLng: number) => {
+export const kmBetween = (aLat: number, aLng: number, bLat: number, bLng: number) => {
   const dy = (aLat - bLat) * 111;
   const dx = (aLng - bLng) * 111 * Math.cos(((aLat + bLat) / 2) * (Math.PI / 180));
   return Math.sqrt(dx * dx + dy * dy);
@@ -576,6 +583,7 @@ function rankTokens(tokens: string[], fuzzy: boolean): { pin: Pin; score: number
           const s =
             Math.max(
               wordScore(q, ix.name, [10, 7, 4, 3], fuzzy),
+              ...ix.layouts.map((layout) => wordScore(q, layout, [10, 7, 4, 3], fuzzy)),
               wordScore(q, ix.city, [6, 5, 0, 2], fuzzy),
               tokens.length >= 2 && q.length === 2 && q.toUpperCase() === ix.pin.region ? 4 : 0,
               q.length >= 4 ? wordScore(q, ix.stateWords, [4, 4, 0, 0], false) : 0,
@@ -592,7 +600,7 @@ function rankTokens(tokens: string[], fuzzy: boolean): { pin: Pin; score: number
       }
       if (!best) continue;
       // whole-phrase bonuses: the name starts with / contains what was typed
-      if (ix.nameStr.startsWith(phrase)) best += 12;
+      if (ix.nameStr.startsWith(phrase) || ix.layouts.some((layout) => layout.join(" ").startsWith(phrase))) best += 12;
       else if (ix.nameStr.includes(phrase)) best += 6;
       else if (compact.length >= 5 && ix.nameCompact.includes(compact)) best += 4;
       best -= ix.name.length * 0.2; // shorter, more specific names first on ties
@@ -611,6 +619,20 @@ function namedTown(query: string): CityCentre | null {
   const r = readLocation(tokens);
   if (!r?.towns || r.words.length) return null;
   return [...r.towns].sort((a, b) => b.count - a.count)[0] ?? null;
+}
+
+/** Exact cities, including every state for a shared name and optional state qualifiers. */
+export function exactCities(query: string): (CityCentre & { kind: "city" })[] {
+  if (query.trim().length < 2) return [];
+  ensureSearchIndex();
+  const tokens = searchTokens(query).flatMap((token) => QUERY_ALIAS[token] ?? [token]);
+  const direct = citiesByName!.get(tokens.join(" "));
+  const reading = direct ? null : readLocation(tokens);
+  const cities = direct ?? (reading?.region && !reading.words.length && !reading.extras.length
+    ? reading.towns : undefined);
+  return [...(cities ?? [])]
+    .sort((a, b) => b.count - a.count || a.region.localeCompare(b.region))
+    .map((city) => ({ kind: "city", ...city }));
 }
 
 /**
@@ -755,13 +777,23 @@ export function searchAll(query: string, opts: SearchAllOptions = {}): SearchRes
   return [...exact, ...strong, ...rest, ...fuzzy, ...weak].slice(0, limit);
 }
 
-export function nearest(lat: number, lng: number, limit = 25): Pin[] {
+export function nearest(lat: number, lng: number, limit = 25, candidates: readonly Pin[] = pins): Pin[] {
   const cosLat = Math.cos((lat * Math.PI) / 180);
-  return [...pins]
+  return [...candidates]
     .sort((a, b) => {
       const da = (a.lat - lat) ** 2 + ((a.lng - lng) * cosLat) ** 2;
       const db = (b.lat - lat) ** 2 + ((b.lng - lng) * cosLat) ** 2;
       return da - db;
     })
     .slice(0, limit);
+}
+
+export function nearestWithin(
+  lat: number,
+  lng: number,
+  radiusKm: number,
+  limit: number,
+  candidates: readonly Pin[] = pins,
+): Pin[] {
+  return nearest(lat, lng, limit, candidates).filter((pin) => kmBetween(lat, lng, pin.lat, pin.lng) <= radiusKm);
 }

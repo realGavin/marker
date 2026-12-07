@@ -1,10 +1,13 @@
+import { useHeaderHeight } from "expo-router/react-navigation";
 import React from "react";
-import { Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, FlatList, Pressable, StyleSheet, View } from "react-native";
+import { Text } from "../ui/Typography";
 import { Stack } from "expo-router";
 import { colors, spacing, type, radii } from "../ui/theme";
 import { useMyBlocks, useUnblockUser, type BlockedAccount } from "../lib/data";
 
 export default function BlockedScreen() {
+  const headerHeight = useHeaderHeight();
   const { data: blocks } = useMyBlocks();
   const unblockUser = useUnblockUser();
 
@@ -19,9 +22,9 @@ export default function BlockedScreen() {
   return (
     <>
       <Stack.Screen options={{ title: "Blocked accounts", headerBackTitle: "Back" }} />
-      <FlatList
+      <FlatList contentInsetAdjustmentBehavior="never"
         style={{ backgroundColor: colors.background }}
-        contentContainerStyle={{ padding: spacing.md, flexGrow: 1 }}
+        contentContainerStyle={{ padding: spacing.md, paddingTop: headerHeight + spacing.md, flexGrow: 1 }}
         data={blocks ?? []}
         keyExtractor={(item) => item.blocked_id}
         renderItem={({ item }) => (

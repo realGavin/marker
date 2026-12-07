@@ -58,13 +58,13 @@ export const useAuth = () => useContext(AuthContext);
  * returns false so the caller stops. After signing in, the sheet closes back
  * to where the golfer was.
  */
-export function useRequireSignIn() {
+export function useRequireSignIn(onboardingReturn?: string) {
   const { session } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   return (why?: string): boolean => {
     if (session) return true;
-    returnTo = pathname;
+    returnTo = onboardingReturn ?? pathname;
     router.push({ pathname: "/sign-in", params: why ? { why } : {} });
     return false;
   };

@@ -5,6 +5,16 @@ import { skin } from "../skin";
 export const colors = skin.theme.colors;
 export const radii = skin.theme.radii;
 
+/** The trip workspace's approved neutral surfaces. */
+export const tripColors = {
+  background: "#F5F6F7",
+  surface: "#FFFFFF",
+  text: "#191B1D",
+  secondary: "#51565D",
+  divider: "#DADDE1",
+  accent: "#8C6D35",
+} as const;
+
 /**
  * Spacing scale. `page` is the horizontal screen padding and `section` the gap
  * between feed sections (design tokens, decision 0005).
@@ -18,6 +28,13 @@ const t = skin.theme.typography;
 const caps = (on: boolean): TextStyle => (on ? { textTransform: "uppercase" } : {});
 
 export const type = {
+  /** Photo-led trip and guide titles use the selected Manrope Light face. */
+  editorialTitle: {
+    fontSize: 30,
+    fontWeight: "300",
+    letterSpacing: -0.5,
+    color: tripColors.text,
+  } satisfies TextStyle,
   /** Screen and place titles. */
   title: {
     fontSize: t.display.fontSize,

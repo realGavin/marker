@@ -5,10 +5,9 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from "react-native";
+import { Text, TextInput } from "../ui/Typography";
 import * as AppleAuthentication from "expo-apple-authentication";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
@@ -101,7 +100,7 @@ export default function SignIn() {
       ) : (
         <SignInForm why={why} />
       )}
-      <Pressable style={styles.close} onPress={close} hitSlop={12} accessibilityLabel="Close">
+      <Pressable style={styles.close} onPress={close} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close">
         <Ionicons name="close" size={26} color={colors.textSecondary} />
       </Pressable>
     </View>

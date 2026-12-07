@@ -15,6 +15,20 @@ export function dayDate(startDate: string | null | undefined, day: number): stri
   return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
 }
 
+export function tripDateRange(startDate: string | null, dayCount: number, includeYear = false): string {
+  if (!startDate) return "Flexible dates";
+  const start = new Date(startDate + "T12:00:00");
+  if (Number.isNaN(start.getTime())) return "Flexible dates";
+  const end = new Date(start);
+  end.setDate(start.getDate() + Math.max(0, dayCount - 1));
+  const format = (date: Date, year = false) =>
+    date.toLocaleDateString([], { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}) });
+  if (dayCount < 2) return format(start, includeYear);
+  if (start.getFullYear() !== end.getFullYear()) return `${format(start, true)}–${format(end, true)}`;
+  const range = `${format(start)}–${start.getMonth() === end.getMonth() ? end.getDate() : format(end)}`;
+  return includeYear ? `${range}, ${end.getFullYear()}` : range;
+}
+
 /**
  * The 1st of `month` (1-12), local time, at its nearest coming occurrence —
  * this year if that date hasn't passed yet, next year otherwise. Turns a

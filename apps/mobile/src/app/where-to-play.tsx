@@ -1,14 +1,16 @@
 /**
- * "Where should I play?" (architecture §4.8): saved preferences + current
- * location → deterministic `rank_courses` (no AI) → ranked courses with
+ * Courses worth playing is the main discovery route. The opt-in Nearby mode
+ * (architecture §4.8) uses saved preferences and location → deterministic `rank_courses` (no AI) → ranked courses with
  * reason chips. At most one paid course appears, only in its own clearly
  * labelled Featured slot, never inside the ranked list. Location is used for
  * this one call and never stored. Entry: Explore (Discover card and the Map
  * mode button).
  */
-import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
-import { Stack, useRouter } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
+import { Text, TextInput } from "../ui/Typography";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import * as Location from "expo-location";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {
@@ -31,11 +33,12 @@ import {
   type GolferPreferences,
   type RankedCourse,
 } from "../lib/decide";
-import { useDeleteLog, useMyLogs, useProfile, useUpsertLog } from "../lib/data";
-import { regionCentre, stateName } from "../lib/pins";
-import { trackCourseEvent } from "../lib/events";
+import { useMyLogs, useProfile } from "../lib/data";
+import { regionCentre, searchAll, stateName } from "../lib/pins";
+import { SaveSheet } from "../ui/SaveSheet";
+import { CourseDiscovery } from "../ui/CourseDiscovery";
+import { courseExperiences } from "../lib/course-experiences";
 import { useAuth, useRequireSignIn } from "../providers/auth";
-import { skin } from "../skin";
 
 const sameArr = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 const samePrefs = (a: GolferPreferences, b: GolferPreferences) =>
@@ -46,6 +49,14 @@ const samePrefs = (a: GolferPreferences, b: GolferPreferences) =>
   a.walkable === b.walkable;
 
 export default function WhereToPlayScreen() {
+  const { experience, region, nearby } = useLocalSearchParams<{ experience?: string; region?: string; nearby?: string }>();
+  if (nearby === "1") return <NearbyCourseFinder />;
+  const category = courseExperiences.find(({ tag }) => tag === experience);
+  return <CourseDiscovery key={`${category?.tag ?? ""}:${region ?? ""}`} experience={category} initialRegion={region} />;
+}
+
+function NearbyCourseFinder() {
+  const headerHeight = useHeaderHeight();
   const router = useRouter();
   const { data: saved } = useGolferPreferences();
   const savePrefs = useSaveGolferPreferences();
@@ -56,7 +67,14 @@ export default function WhereToPlayScreen() {
   const [prefsOpen, setPrefsOpen] = useState(true);
   const [locError, setLocError] = useState<string | null>(null);
   const [locDenied, setLocDenied] = useState(false);
-  const [fromState, setFromState] = useState<string | null>(null);
+  const { region } = useLocalSearchParams<{ region?: string }>();
+  const initialRegion = useRef(region);
+  const [origin, setOrigin] = useState<{ lat: number; lng: number; label: string } | null>(null);
+  const [destination, setDestination] = useState("");
+  const destinations = useMemo(() => destination.trim().length < 2 ? [] :
+    searchAll(destination, { limit: 40 }).filter(r => r.kind === "city" || r.kind === "region").slice(0, 5), [destination]);
+  const [savingCourse, setSavingCourse] = useState<RankedCourse | null>(null);
+  const requireSignIn = useRequireSignIn();
   const { data: profile } = useProfile();
   const [locating, setLocating] = useState(false);
   const [compare, setCompare] = useState<string[]>([]);
@@ -74,33 +92,55 @@ export default function WhereToPlayScreen() {
     }
   }, [saved, seeded]);
 
+  const rankCourses = rank.mutate;
+  useEffect(() => {
+    const code = initialRegion.current;
+    if (!code || (session && !seeded)) return;
+    initialRegion.current = undefined;
+    const centre = regionCentre(code);
+    if (centre) {
+      setOrigin({ ...centre, label: stateName(code) });
+      setPrefsOpen(false);
+      rankCourses({ ...centre, prefs });
+    }
+  }, [session, seeded, prefs, rankCourses]);
+
+  const openSave = (course: RankedCourse) => {
+    if (requireSignIn("Sign in to save courses to your collection.")) setSavingCourse(course);
+  };
+
   const toggleIn = (key: "styles" | "price_bands", v: string) =>
     setPrefs((p) => ({ ...p, [key]: p[key].includes(v) ? p[key].filter((x) => x !== v) : [...p[key], v] }));
 
-  const find = async () => {
+  const find = async (useDevice = false) => {
     setLocError(null);
     setLocating(true);
     try {
       // Save first (best-effort) so the sheet remembers next time.
       // (signed-in golfers only: a guest's choices live just for this visit)
       if (session && (!saved?.saved || !samePrefs(prefs, saved))) savePrefs.mutate(prefs);
+      if (origin && !useDevice) {
+        setPrefsOpen(false);
+        rank.mutate({ lat: origin.lat, lng: origin.lng, prefs });
+        return;
+      }
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
         setLocDenied(true);
         // Not a dead end: rank from the home state's centre when we know it.
         const home = profile?.home_region ? regionCentre(profile.home_region) : null;
         if (home && profile?.home_region) {
-          setFromState(profile.home_region);
+          setOrigin({ ...home, label: stateName(profile.home_region) });
           setPrefsOpen(false);
           rank.mutate({ lat: home.lat, lng: home.lng, prefs });
           return;
         }
-        setLocError("Location is off. Turn it on in Settings so we can find courses within your drive.");
+        setLocError("Location is off. Enter a city or state to find courses there.");
         return;
       }
       setLocDenied(false);
-      setFromState(null);
       const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      setOrigin(null);
       setPrefsOpen(false);
       rank.mutate({ lat: loc.coords.latitude, lng: loc.coords.longitude, prefs });
     } catch {
@@ -115,13 +155,31 @@ export default function WhereToPlayScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: "Where should I play?", headerBackTitle: "Back" }} />
-      <ScrollView style={styles.container} contentContainerStyle={{ padding: spacing.md, paddingBottom: 120 }}>
-        <Text style={type.caption}>
-          Tell us what you like; we rank courses within your drive using course data, golfer reports and satellite turf
-          estimates. No AI, no paid reordering.
-        </Text>
-
+      <Stack.Screen options={{ title: "Nearby courses", headerBackTitle: "Map" }} />
+      <ScrollView contentInsetAdjustmentBehavior="never" keyboardShouldPersistTaps="handled" style={styles.container} contentContainerStyle={{ padding: spacing.md, paddingTop: headerHeight + spacing.md, paddingBottom: 120 }}>
+        <View style={golfStyles.card}>
+          <Text style={type.heading}>Search from</Text>
+          <TextInput style={styles.destination} accessibilityLabel="Search for a city or state"
+            autoCorrect={false} placeholder="City or state" clearButtonMode="while-editing"
+            value={destination} onChangeText={setDestination} />
+          {destinations.map(area => {
+            const label = area.kind === "city" ? `${area.city}, ${area.region}` : area.regionName;
+            return <Pressable key={label} accessibilityRole="button" disabled={busy} style={styles.originChoice}
+              onPress={() => {
+                initialRegion.current = undefined;
+                setDestination("");
+                setOrigin({ label, lat: area.lat, lng: area.lng });
+                setLocError(null);
+                setLocDenied(false);
+                setPrefsOpen(false);
+                rank.mutate({ lat: area.lat, lng: area.lng, prefs });
+              }}><Text style={type.body}>{label}</Text></Pressable>;
+          })}
+          {destination.trim().length >= 2 && !destinations.length && <Text style={type.caption}>No matching city or state.</Text>}
+          {origin && <Pressable accessibilityRole="button" style={styles.originChoice} disabled={busy} onPress={() => find(true)}>
+            <Text style={type.body}>Use my location instead</Text>
+          </Pressable>}
+        </View>
         {/* ---------------- preferences */}
         <View style={golfStyles.card}>
           <Pressable style={styles.prefsHeader} onPress={() => setPrefsOpen((o) => !o)}>
@@ -189,11 +247,11 @@ export default function WhereToPlayScreen() {
           )}
           <Pressable
             style={[golfStyles.primaryButton, { marginTop: spacing.md }, busy && { opacity: 0.6 }]}
-            onPress={find}
+            onPress={() => find()}
             disabled={busy}
           >
             {busy ? <ActivityIndicator color="#FFF" /> : <Ionicons name="locate-outline" size={18} color="#FFF" />}
-            <Text style={golfStyles.primaryButtonText}>{result ? "Search again" : "Find courses near me"}</Text>
+            <Text style={golfStyles.primaryButtonText}>{origin ? `Find courses near ${origin.label}` : "Find courses near me"}</Text>
           </Pressable>
           <Text style={[type.caption, { fontSize: 10, marginTop: spacing.xs, textAlign: "center" }]}>
             Your location is used for this search only and never saved.
@@ -201,9 +259,9 @@ export default function WhereToPlayScreen() {
         </View>
 
         {locError && <Text style={[type.caption, { color: "#B4552D", marginTop: spacing.sm }]}>{locError}</Text>}
-        {fromState && (
+        {origin && (
           <Text style={[type.caption, { marginTop: spacing.sm }]}>
-            Location is off, so drive times are estimated from the middle of {stateName(fromState)}.
+            Drive times are estimated from the directory’s course center for {origin.label}.
           </Text>
         )}
         {locDenied && (
@@ -223,6 +281,7 @@ export default function WhereToPlayScreen() {
             <SectionHeader title="Featured" note="Paid placement" />
             <ResultRow
               course={result.featured}
+              onSave={openSave}
               compareOn={compare.includes(result.featured.slug)}
               onToggleCompare={() => setCompare((c) => toggleCompare(c, result.featured!.slug))}
             />
@@ -246,6 +305,7 @@ export default function WhereToPlayScreen() {
                   key={c.place_id}
                   rank={i + 1}
                   course={c}
+                  onSave={openSave}
                   divider={i > 0}
                   compareOn={compare.includes(c.slug)}
                   onToggleCompare={() => setCompare((prev) => toggleCompare(prev, c.slug))}
@@ -259,6 +319,7 @@ export default function WhereToPlayScreen() {
           </View>
         )}
       </ScrollView>
+      {savingCourse && <SaveSheet visible placeId={savingCourse.place_id} placeName={savingCourse.name} onClose={() => setSavingCourse(null)} />}
       <CompareBar
         count={compare.length}
         onClear={() => setCompare([])}
@@ -292,33 +353,22 @@ function ResultRow({
   divider,
   compareOn,
   onToggleCompare,
+  onSave,
 }: {
   course: RankedCourse;
   rank?: number;
   divider?: boolean;
   compareOn: boolean;
   onToggleCompare: () => void;
+  onSave: (course: RankedCourse) => void;
 }) {
   const router = useRouter();
   const { data: logs } = useMyLogs();
-  const upsert = useUpsertLog();
-  const requireSignIn = useRequireSignIn();
-  const remove = useDeleteLog();
   const myLog = logs?.find((l) => l.place_id === course.place_id);
   const want = myLog?.status === "want";
   const reasons = (course.reasons ?? [])
     .map((r) => ({ code: r, copy: rankReasonCopy(r) }))
     .filter((r): r is { code: string; copy: NonNullable<ReturnType<typeof rankReasonCopy>> } => r.copy !== null);
-
-  const toggleWant = () => {
-    if (!requireSignIn("Sign in to save courses to Want to play.")) return;
-    if (want) remove.mutate(course.place_id);
-    else if (!myLog)
-      upsert.mutate(
-        { placeId: course.place_id, status: "want" },
-        { onSuccess: () => trackCourseEvent(course.place_id, "save") },
-      );
-  };
 
   return (
     <View style={[styles.result, divider && styles.resultDivider]}>
@@ -333,12 +383,11 @@ function ResultRow({
             {course.drive_min_est != null ? ` · ${formatDriveEstimate(course.drive_min_est, { short: true })}` : ""}
           </Text>
         </View>
-        <Pressable onPress={toggleWant} hitSlop={8} disabled={myLog?.status === "visited"}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Save ${course.name} to a collection`} onPress={() => onSave(course)} hitSlop={8}>
           <Ionicons
             name={want ? "bookmark" : myLog?.status === "visited" ? "checkmark-circle" : "bookmark-outline"}
             size={20}
             color={myLog?.status === "visited" ? colors.visitedPin : colors.accent}
-            accessibilityLabel={want ? `Remove from ${skin.vocab.wantTo}` : skin.vocab.wantTo}
           />
         </Pressable>
         <Pressable onPress={onToggleCompare} hitSlop={8}>
@@ -362,6 +411,8 @@ function ResultRow({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
+  destination: { minHeight: 48, marginTop: spacing.sm, paddingHorizontal: spacing.md, backgroundColor: colors.background, color: colors.primary, borderRadius: radii.control },
+  originChoice: { minHeight: 44, justifyContent: "center" },
   prefsHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.xs },
   prefLabel: { marginTop: spacing.md, marginBottom: spacing.xs },
   switchRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.md },

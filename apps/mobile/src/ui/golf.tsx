@@ -3,7 +3,8 @@
  * language: hairline borders, caps labels, thin numerals, gold as signal.
  */
 import React from "react";
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
+import { Text } from "./Typography";
 import Svg, { Circle, Polyline } from "react-native-svg";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { colors, radii, spacing, type } from "./theme";
@@ -89,15 +90,6 @@ export function Sparkline({
       />
       <Circle cx={last[0]} cy={last[1]} r={2.5} fill={color} />
     </Svg>
-  );
-}
-
-/** Overlay badge for still images ("AI-rendered", "Photo by a golfer"). */
-export function ImageBadge({ text, style }: { text: string; style?: StyleProp<ViewStyle> }) {
-  return (
-    <View style={[styles.badge, style]}>
-      <Text style={styles.badgeText}>{text}</Text>
-    </View>
   );
 }
 
@@ -246,16 +238,6 @@ const styles = StyleSheet.create({
   meterFill: { position: "absolute", left: 0, top: 0, bottom: 0, backgroundColor: colors.primary, borderRadius: 2 },
   meterTick: { position: "absolute", top: -3, width: 2, height: 10, marginLeft: -1, backgroundColor: colors.accent },
   meterEnd: { fontSize: 10 },
-  badge: {
-    position: "absolute",
-    left: spacing.sm,
-    bottom: spacing.sm,
-    backgroundColor: "rgba(20,20,20,0.78)",
-    borderRadius: radii.chip,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-  },
-  badgeText: { color: "#FFF", fontSize: 10, letterSpacing: 1.2, textTransform: "uppercase", fontWeight: "600" },
   toneChip: { borderWidth: 1, borderRadius: radii.chip, paddingVertical: 4, paddingHorizontal: 8 },
   rowLink: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.sm },
   rowLinkDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.hairline },

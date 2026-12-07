@@ -5,23 +5,24 @@
  * mode the best still is shown first (golfer photo → drone → AI render, each
  * badged), with a toggle to the live 3D view.
  */
+import { useHeaderHeight } from "expo-router/react-navigation";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
   useWindowDimensions,
 } from "react-native";
+import { Text } from "../../../ui/Typography";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { VIEW_MODES, viewSourceBadge, type ViewMode } from "@marker/skin-golf";
 import { colors, radii, spacing, type } from "../../../ui/theme";
-import { ImageBadge, SectionHeader, golfStyles } from "../../../ui/golf";
+import { SectionHeader, golfStyles } from "../../../ui/golf";
 import { StarRating } from "../../../ui/PostVisitSheet";
 import { usePlace } from "../../../lib/data";
 import {
@@ -42,6 +43,7 @@ import { StatusScreen } from "../../../ui/StatusScreen";
 const shownRating = (r: number) => (r / 2).toFixed(1);
 
 export default function HolesScreen() {
+  const headerHeight = useHeaderHeight();
   const { slug, hole: holeParam, mode: modeParam } = useLocalSearchParams<{ slug: string; hole?: string; mode?: string }>();
   const router = useRouter();
   const { width } = useWindowDimensions();
@@ -151,7 +153,7 @@ export default function HolesScreen() {
       <Stack.Screen options={{ title: place?.name ?? "", headerBackTitle: "Course" }} />
       {/* The viewer sits OUTSIDE the ScrollView so drag-to-look gestures in the
           WebView never fight the page scroll. */}
-      <View style={styles.container}>
+      <View style={[styles.container, { paddingTop: headerHeight }]}>
         {/* ---------------- viewer / still */}
         <View style={[styles.viewer, { height: viewerHeight }]}>
           {canShow3D ? (
@@ -197,7 +199,6 @@ export default function HolesScreen() {
                 transition={150}
                 onError={() => setStillFailed((p) => ({ ...p, [stillKey]: true }))}
               />
-              <ImageBadge text={viewSourceBadge(still!.source)} />
             </View>
           )}
           {still && stillUrl && canShow3D && (
@@ -213,6 +214,9 @@ export default function HolesScreen() {
         </View>
 
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: spacing.xl * 2 }}>
+          {showStill && still && (
+            <Text style={[type.caption, styles.imageCredit]}>{viewSourceBadge(still.source)}</Text>
+          )}
           {/* ---------------- hole strip */}
           {holesPending || (strip.length === 0 && scenePending && isViewerConfigured) ? (
             <ActivityIndicator style={{ marginTop: spacing.md }} color={colors.primary} />
@@ -366,6 +370,7 @@ export default function HolesScreen() {
 }
 
 const styles = StyleSheet.create({
+  imageCredit: { paddingHorizontal: spacing.page, paddingTop: spacing.xs },
   container: { flex: 1, backgroundColor: colors.background },
   viewer: { width: "100%", backgroundColor: "#1C1F1A", overflow: "hidden" },
   webview: { flex: 1, backgroundColor: "#1C1F1A" },

@@ -1,12 +1,12 @@
 /**
- * V2 course-page sections (architecture §5.2): preview hero, Course DNA,
- * conditions (satellite greenness + course notices), weather, AI summary,
+ * V2 course-page sections (architecture §5.2): Course DNA,
+ * conditions (satellite greenness + course notices), AI summary,
  * booking links, holes list. Each section hides itself when it has no data,
  * so a course with nothing new still renders exactly like V1.
  */
-import React, { useState } from "react";
-import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
-import { Image } from "expo-image";
+import React from "react";
+import { Linking, Pressable, StyleSheet, View } from "react-native";
+import { Text } from "./Typography";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   DNA_STYLE_BLURBS,
@@ -19,68 +19,17 @@ import {
   hasDna,
   noticeKindLabel,
   readDna,
-  viewSourceBadge,
 } from "@marker/skin-golf";
-import { colors, spacing, type, radii } from "./theme";
+import { colors, spacing, type } from "./theme";
 import { scoreColor } from "./ConditionScore";
-import { PlacePhoto } from "./PlacePhoto";
-import { ImageBadge, Meter, RowLink, SectionHeader, Sparkline, golfStyles } from "./golf";
-import { useBestHoleViews, useCourseHoles, viewKey, isLengthDerived, elevationShort } from "../lib/holes";
+import { Meter, RowLink, SectionHeader, Sparkline, golfStyles } from "./golf";
+import { useCourseHoles, isLengthDerived, elevationShort } from "../lib/holes";
 import { useCourseNotices, useCourseSummary, useGreennessTrend, type SummaryAspectKey } from "../lib/conditions";
-import { useForecast } from "../lib/weather";
 import { bookingLinks, useBookingChannels } from "../lib/booking";
 import { trackCourseEvent } from "../lib/events";
-import { resolveAssetUrl, useSceneInfo } from "../lib/viewer";
 
 const shortDate = (iso: string) =>
   new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString([], { month: "short", day: "numeric" });
-
-// ---------------------------------------------------------------- hero
-
-/**
- * Best still for the course (overview, else hole 1's tee view) with its
- * provenance badge; otherwise the aerial photo. Tapping the still opens the
- * holes screen; the course page's "Explore the course" card is the main entry.
- */
-export function PreviewHero({
-  placeId,
-  slug,
-  onWalk,
-}: {
-  placeId: string;
-  slug: string;
-  onWalk: (hole?: number) => void;
-}) {
-  const { data: holes } = useCourseHoles(placeId);
-  const { data: views } = useBestHoleViews(placeId);
-  const [imgFailed, setImgFailed] = useState(false);
-  const hole1 = holes?.find((h) => h.number === 1);
-  const still =
-    views?.[viewKey(null, "overview")] ?? (hole1 ? views?.[viewKey(hole1.id, "tee_ahead")] : undefined) ?? null;
-  const stillUrl = resolveAssetUrl(still?.asset_url);
-  const { data: scene } = useSceneInfo(slug);
-  const canWalk = (holes?.length ?? 0) > 0 || !!scene;
-
-  return (
-    <View style={{ marginBottom: spacing.md }}>
-      {still && stillUrl && !imgFailed ? (
-        <Pressable onPress={() => canWalk && onWalk(still.kind === "overview" ? undefined : 1)}>
-          <Image
-            source={{ uri: stillUrl }}
-            onError={() => setImgFailed(true)}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            transition={200}
-            style={styles.hero}
-          />
-          <ImageBadge text={viewSourceBadge(still.source)} />
-        </Pressable>
-      ) : (
-        <PlacePhoto slug={slug} height={190} />
-      )}
-    </View>
-  );
-}
 
 // ---------------------------------------------------------------- DNA
 
@@ -171,58 +120,6 @@ export function CourseConditionsCard({ placeId }: { placeId: string }) {
           Turf color is estimated from Sentinel-2 satellite imagery (NDVI) and can lag a few days.
         </Text>
       )}
-    </View>
-  );
-}
-
-// ---------------------------------------------------------------- weather
-
-export function WeatherCard({
-  lat,
-  lng,
-  teeTime,
-}: {
-  lat: number | undefined;
-  lng: number | undefined;
-  /** The golfer's next tee-time reminder here, if any; otherwise "now". */
-  teeTime: Date | null;
-}) {
-  const { data: f, isPending } = useForecast(lat, lng, teeTime);
-  if (lat == null || lng == null) return null;
-  if (!f) {
-    if (!teeTime || isPending) return null;
-    return (
-      <View style={golfStyles.card}>
-        <SectionHeader title="Weather" note="NWS" />
-        <Text style={type.caption}>
-          No forecast yet for your tee time on {teeTime.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} —
-          the National Weather Service forecasts about 7 days ahead.
-        </Text>
-      </View>
-    );
-  }
-  const when = teeTime
-    ? `For your tee time · ${teeTime.toLocaleDateString([], { weekday: "short" })} ${teeTime.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
-    : "Right now";
-  return (
-    <View style={golfStyles.card}>
-      <SectionHeader title="Weather" note="NWS forecast" />
-      <Text style={[type.caption, { marginBottom: spacing.xs }]}>{when}</Text>
-      <View style={styles.instrumentRow}>
-        <View style={[styles.instrument, styles.instrumentDivider]}>
-          <Text style={type.numeral}>{Math.round(f.tempF)}°</Text>
-          <Text style={type.label}>°F</Text>
-        </View>
-        <View style={[styles.instrument, styles.instrumentDivider]}>
-          <Text style={type.numeral}>{f.windMph ?? "–"}</Text>
-          <Text style={type.label}>mph wind{f.windDirection ? ` ${f.windDirection}` : ""}</Text>
-        </View>
-        <View style={styles.instrument}>
-          <Text style={type.numeral}>{f.precipPct ?? 0}%</Text>
-          <Text style={type.label}>Rain chance</Text>
-        </View>
-      </View>
-      <Text style={type.body}>{f.shortForecast}</Text>
     </View>
   );
 }
@@ -335,7 +232,6 @@ export function HolesListCard({ placeId, onOpenHole }: { placeId: string; onOpen
 }
 
 const styles = StyleSheet.create({
-  hero: { width: "100%", height: 210, borderRadius: radii.card, backgroundColor: "#E4E9E2" },
   instrumentRow: { flexDirection: "row", paddingVertical: spacing.sm },
   instrument: { flex: 1, alignItems: "center", gap: 3 },
   instrumentDivider: { borderRightWidth: 1, borderRightColor: colors.hairline },

@@ -4,8 +4,10 @@
  * Reached from the holes screen, the course's tee-photo prompt banner, and
  * the course page via the holes screen.
  */
+import { useHeaderHeight } from "expo-router/react-navigation";
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Text } from "../ui/Typography";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -23,6 +25,7 @@ import {
 } from "../lib/photos";
 
 export default function TeePhotoScreen() {
+  const headerHeight = useHeaderHeight();
   const { slug, hole: holeParam } = useLocalSearchParams<{ slug?: string; hole?: string }>();
   const router = useRouter();
   const { data: place, isPending } = usePlace(slug ?? "");
@@ -114,7 +117,7 @@ export default function TeePhotoScreen() {
   return (
     <>
       <Stack.Screen options={{ title: "Tee photo", headerBackTitle: "Back" }} />
-      <ScrollView style={styles.container} contentContainerStyle={{ padding: spacing.md, paddingBottom: spacing.xl * 2 }}>
+      <ScrollView contentInsetAdjustmentBehavior="never" style={styles.container} contentContainerStyle={{ padding: spacing.md, paddingTop: headerHeight + spacing.md, paddingBottom: spacing.xl * 2 }}>
         <Text style={type.title}>{place.name}</Text>
         <Text style={[type.caption, { marginTop: spacing.xs }]}>
           Stand on the tee and shoot straight down the hole, the way you'd see it before you swing. Photos are reviewed

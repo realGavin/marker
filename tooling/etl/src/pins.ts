@@ -17,12 +17,8 @@ function tags(r: PlaceRow): string[] {
     if (holes >= 14) t.push("18");
     else if (holes >= 4) t.push("9");
   }
-  // Complementary access tags: "private" = explicit tag or Country Club name;
-  // "public" = everything else (most US courses are public; explicit public
-  // tagging is ~2.5%, so absence-of-private-signal is the honest proxy).
-  const name = r.name.toLowerCase();
-  const isPrivate = r.attrs.access === "private" || /\bcountry club\b/.test(name);
-  t.push(isPrivate ? "private" : "public");
+  const access = r.attrs.access;
+  if (access && access !== "unknown") t.push(access === "municipal" ? "public" : access);
 
   // Course Intelligence Pack signals (enrich-elevation/-wind/-setting/-length) —
   // emitted verbatim/derived when present, omitted otherwise (partial coverage

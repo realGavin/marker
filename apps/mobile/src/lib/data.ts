@@ -1,3 +1,4 @@
+import { MAX_DAY_STOPS, MAX_TRIP_DAYS, sameTripStops } from "./trip-edits";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { LogStatus } from "@marker/core";
 import { getSupabase } from "./supabase";
@@ -120,14 +121,33 @@ export function useUpsertLog() {
           user_id: session.user.id,
           place_id: input.placeId,
           status: input.status,
-          rating: input.rating ?? null,
-          note: input.note ?? null,
+          // Status-only changes preserve a golfer’s existing note and rating.
+          ...(input.rating !== undefined && { rating: input.rating }),
+          ...(input.note !== undefined && { note: input.note }),
         },
         { onConflict: "user_id,place_id" },
       );
       if (error) throw error;
     },
     onSuccess: (_d, input) => invalidateAfterLog(qc, input.placeId),
+  });
+}
+
+/** Save itinerary courses in one write, preserving existing played logs, notes and ratings. */
+export function useSaveTripCourses() {
+  const qc = useQueryClient();
+  const { session } = useAuth();
+  return useMutation({
+    mutationFn: async (ids: string[]) => {
+      if (!session) throw new Error("Sign in to save courses.");
+      const rows = [...new Set(ids)].map(place_id => ({ user_id: session.user.id, place_id, status: "want" }));
+      if (!rows.length) return;
+      const { error } = await sb().from("place_logs").upsert(rows, {
+        onConflict: "user_id,place_id", ignoreDuplicates: true,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["my-logs"] }),
   });
 }
 
@@ -143,11 +163,14 @@ function invalidateAfterLog(qc: ReturnType<typeof useQueryClient>, placeId: stri
 export function useDeleteLog() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (placeId: string) => {
-      const { error } = await sb().from("place_logs").delete().eq("place_id", placeId);
+    mutationFn: async (input: string | { placeId: string; status: "want" }) => {
+      const placeId = typeof input === "string" ? input : input.placeId;
+      const query = sb().from("place_logs").delete().eq("place_id", placeId);
+      const { error } = await (typeof input === "string" ? query : query.eq("status", input.status));
       if (error) throw error;
+      return placeId;
     },
-    onSuccess: (_d, placeId) => invalidateAfterLog(qc, placeId),
+    onSuccess: (placeId) => invalidateAfterLog(qc, placeId),
   });
 }
 
@@ -198,6 +221,32 @@ export function usePlaceListIds(placeId: string | undefined) {
   });
 }
 
+/** Place IDs filed in the golfer’s own shortlists, independent of play status. */
+export function useShortlistedPlaceIds() {
+  const { session } = useAuth();
+  return useQuery({
+    queryKey: ["list-items", "personal-places", session?.user.id],
+    enabled: !!session,
+    queryFn: async () => {
+      if (!session) throw new Error("not signed in");
+      const ids = new Set<string>();
+      const size = 500;
+      for (let start = 0; ; start += size) {
+        const { data, error } = await sb()
+          .from("list_items")
+          .select("place_id,lists!inner(owner_id)")
+          .eq("lists.owner_id", session.user.id)
+          .order("list_id")
+          .order("place_id")
+          .range(start, start + size - 1);
+        if (error) throw error;
+        for (const row of data) ids.add(row.place_id);
+        if (data.length < size) return [...ids];
+      }
+    },
+  });
+}
+
 export interface ListItemRow {
   position: number;
   place: { id: string; slug: string; name: string; city: string | null; region: string | null };
@@ -206,6 +255,7 @@ export interface ListItemRow {
 export function useListItems(listId: string) {
   return useQuery({
     queryKey: ["list-items", listId],
+    enabled: !!listId,
     queryFn: async (): Promise<ListItemRow[]> => {
       const { data, error } = await sb()
         .from("list_items")
@@ -264,6 +314,10 @@ export interface TripItinerary {
   days: TripDay[];
 }
 export interface TripPlan {
+  shortlisted?: string[];
+  locked_courses?: string[];
+  completed?: boolean;
+  version: number;
   id: string;
   user_id: string;
   /** Set while the trip is shared to community trips (owner-controlled). */
@@ -316,33 +370,97 @@ export interface TripPlan {
   revision_count: number;
 }
 
-export function useTripPlans() {
+const TRIP_COLUMNS = "id,user_id,title,start_date,invite_code,request,itinerary,created_at,refinements_used,revision_count,published_at,version";
+
+type TripPlanList = { plans: TripPlan[]; shortlistsAvailable: boolean };
+
+function useTripPlanList<T>(select: (result: TripPlanList) => T) {
   const { session } = useAuth();
   return useQuery({
     queryKey: ["trips", session?.user.id],
     enabled: !!session,
-    queryFn: async (): Promise<TripPlan[]> => {
-      const { data, error } = await sb()
-        .from("trip_plans")
-        .select("id,user_id,title,start_date,invite_code,request,itinerary,created_at,refinements_used,revision_count,published_at")
-        .order("created_at", { ascending: false });
+    queryFn: async (): Promise<TripPlanList> => {
+      const read = (cols: string) => sb().from("trip_plans").select(cols).order("created_at", { ascending: false }).returns<TripPlan[]>();
+      let result = await read(TRIP_COLUMNS + ",shortlisted,locked_courses,completed");
+      const shortlistsAvailable = !["42703", "PGRST204"].includes(result.error?.code ?? "");
+      if (!shortlistsAvailable) result = await read(TRIP_COLUMNS);
+      if (result.error) throw result.error;
+      return { plans: result.data ?? [], shortlistsAvailable };
+    },
+    select,
+  });
+}
+
+export function useTripPlans() {
+  return useTripPlanList((result) => result.plans);
+}
+
+export function useTripPlansWithShortlistAvailability() {
+  return useTripPlanList((result) => result);
+}
+
+export function useTripPlan(id: string) {
+  const { session } = useAuth();
+  return useQuery({
+    queryKey: ["trips", session?.user.id, id],
+    enabled: !!session && !!id,
+    queryFn: async (): Promise<TripPlan | null> => {
+      const read = (cols: string) => sb().from("trip_plans").select(cols).eq("id", id).maybeSingle<TripPlan>();
+      let result = await read(TRIP_COLUMNS + ",shortlisted,locked_courses,completed");
+      if (result.error?.code === "42703") result = await read(TRIP_COLUMNS);
+      const { data, error } = result;
       if (error) throw error;
-      return (data ?? []) as TripPlan[];
+      return data as TripPlan | null;
     },
   });
+}
+
+export function useTripSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ plan, patch }: { plan: TripPlan; patch: Partial<Pick<TripPlan, "shortlisted" | "locked_courses" | "completed">> }) => {
+      const { data, error } = await sb().from("trip_plans").update(patch).eq("id", plan.id).eq("version", plan.version).select("id").maybeSingle();
+      if (error) throw error;
+      if (!data) throw new TripSaveConflict();
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["trips"] }),
+  });
+}
+
+export class TripSaveConflict extends Error {
+  constructor() {
+    super("This trip changed or you no longer have access. Open the latest trip before editing again.");
+  }
 }
 
 export function useUpdateTrip() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: {
-      tripId: string;
-      patch: Partial<Pick<TripPlan, "title" | "start_date" | "itinerary">>;
+    mutationFn: async ({ original, patch }: {
+      original: TripPlan;
+      patch: (Partial<Pick<TripPlan, "title" | "start_date" | "shortlisted">> & { itinerary: TripItinerary }) | { title: string; itinerary?: never };
     }) => {
-      const { error } = await sb().from("trip_plans").update(input.patch).eq("id", input.tripId);
+      if (!Number.isInteger(original.version)) throw new TripSaveConflict();
+      if (patch.itinerary && (patch.itinerary.days.length > MAX_TRIP_DAYS ||
+          patch.itinerary.days.some(day => day.places.length > MAX_DAY_STOPS))) {
+        throw new Error("A trip can hold 14 days and 8 courses per day.");
+      }
+      let update = sb().from("trip_plans").update(patch).eq("id", original.id).eq("version", original.version);
+      // Title/date edits alone do not advance the planner's version counter.
+      for (const field of ["title", "start_date"] as const) {
+        if (!(field in patch)) continue;
+        const before = original[field];
+        update = before === null ? update.is(field, null) : update.eq(field, before);
+      }
+      const { data, error } = await update.select("id,itinerary").maybeSingle();
       if (error) throw error;
+      if (!data) throw new TripSaveConflict();
+      if (patch.itinerary && !sameTripStops(patch.itinerary, data.itinerary)) {
+        throw new Error("Some courses could not be saved. Reopen the trip to review its saved itinerary.");
+      }
+      return data.id as string;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["trips"] }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["trips"] }),
   });
 }
 
@@ -362,22 +480,32 @@ export function useCreateTrip() {
   const qc = useQueryClient();
   const { session } = useAuth();
   return useMutation({
-    mutationFn: async (input: { title: string; itinerary: TripItinerary }) => {
+    mutationFn: async (input: { title: string; itinerary: TripItinerary; brief?: TripBrief; lockedIds?: string[]; shortlisted?: string[] }) => {
       if (!session) throw new Error("not signed in");
       const { data, error } = await sb()
         .from("trip_plans")
         .insert({
           user_id: session.user.id,
           title: input.title,
-          request: { region: input.title, days: input.itinerary.days.length, stops: 0 },
+          ...(input.lockedIds?.length ? { locked_courses: input.lockedIds } : {}),
+          ...(input.shortlisted?.length ? { shortlisted: input.shortlisted } : {}),
+          start_date: input.brief?.startDate ?? null,
+          request: input.brief ? { ...input.brief, stops: 0 } : { region: input.title, days: input.itinerary.days.length, stops: 0 },
           itinerary: input.itinerary,
         })
-        .select("id")
+        .select(input.shortlisted?.length ? "id,itinerary,shortlisted" : "id,itinerary")
+        .returns<Pick<TripPlan, "id" | "itinerary" | "shortlisted">[]>()
         .single();
       if (error) throw error;
+      if (!sameTripStops(input.itinerary, data.itinerary)) {
+        throw new Error("The trip was created with a different course list. Open it in My trips to review.");
+      }
+      if (input.shortlisted?.some((slug) => !data.shortlisted?.includes(slug))) {
+        throw new Error("The selected course could not be verified. Open the draft in Trips to review it.");
+      }
       return data.id as string;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["trips"] }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["trips"] }),
   });
 }
 
@@ -439,6 +567,8 @@ export async function fetchPlaceBySlug(slug: string) {
  * those keys mean, it just passes through whatever the skin offered.
  */
 export interface TripBrief {
+  golfers?: number;
+  feeTargetUsd?: number;
   region: string;
   startDate?: string | null;
   endDate?: string | null;
@@ -644,7 +774,10 @@ export function useDeleteList() {
       const { error } = await sb().from("lists").delete().eq("id", listId);
       if (error) throw error;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["lists"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["lists"] });
+      qc.invalidateQueries({ queryKey: ["list-items"] });
+    },
   });
 }
 
@@ -673,6 +806,7 @@ export function useRemoveFromList() {
     onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ["list-items", v.listId] });
       qc.invalidateQueries({ queryKey: ["list-items", "by-place", v.placeId] });
+      qc.invalidateQueries({ queryKey: ["list-items", "personal-places"] });
       qc.invalidateQueries({ queryKey: ["lists"] });
     },
   });
@@ -690,6 +824,7 @@ export function useAddToList() {
     onSuccess: (_d, v) => {
       qc.invalidateQueries({ queryKey: ["list-items", v.listId] });
       qc.invalidateQueries({ queryKey: ["list-items", "by-place", v.placeId] });
+      qc.invalidateQueries({ queryKey: ["list-items", "personal-places"] });
       qc.invalidateQueries({ queryKey: ["lists"] });
     },
   });

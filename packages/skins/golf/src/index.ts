@@ -236,16 +236,6 @@ export const golfSkin: Skin = {
       body: "Your played courses become a beautiful card worth showing off.",
     },
   ],
-  // Keys match tags the ETL writes into pins.json: hole counts derived from
-  // mapped hole/green ways, access from explicit tags + name signals.
-  // Access tags are complementary: "private" = explicit tag or Country Club
-  // name (~25%, matching the real-world private share); "public" = everything
-  // without a private signal — the honest proxy, since explicit public tagging
-  // in the source data is ~2.5%.
-  // Terrain/character/length tags come from the Course Intelligence Pack ETL
-  // pass. Coverage is uneven by design (open data is sparse): the architect
-  // prunes any chip whose tag covers under 10% of pins before ship, so a
-  // filter never looks broken by returning almost nothing.
   // What a golfer would actually flag after a round. Keys are stored in the
   // database and must never change; labels are display-only.
   conditionKinds: [
@@ -276,6 +266,8 @@ export const golfSkin: Skin = {
     { key: "9", label: "9 holes", group: "holes" },
     { key: "public", label: "Public", group: "access" },
     { key: "private", label: "Private", group: "access" },
+    { key: "resort", label: "Resort", group: "access" },
+    { key: "semi-private", label: "Semi-private", group: "access" },
     // Style (architecture §6.1): from the derived `attrs.dna.style`. "Links"
     // is back because DNA derives it from the land (open, treeless, sandy
     // ground near the coast), NOT from OSM's golf:links grouping label, which

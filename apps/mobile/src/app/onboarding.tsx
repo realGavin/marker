@@ -7,10 +7,9 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from "react-native";
+import { Text, TextInput } from "../ui/Typography";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
 import { colors, spacing, type, radii } from "../ui/theme";

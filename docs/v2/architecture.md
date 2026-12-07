@@ -29,7 +29,7 @@ Marker is now a **golf app**, full stop. The niche-agnostic engine/skin split is
 | Terrain | USGS 3DEP bare-earth DEM, ImageServer `exportImage` (float32 GeoTIFF, EPSG:4326, ~2 m), cached in `data/3dep/`; fallback AWS Terrain Tiles (Terrarium PNG, z15) outside 3DEP coverage or with `MARKER_ELEVATION=terrarium` | public, no key; USGS EPQS for point checks. The Terrarium tiles come from an older 3DEP snapshot and were up to 23 m off on regraded ground at Talega (2026-12-01) |
 | Aerial texture | USGS NAIP ImageServer `exportImage` (already used by `etl photos`) | public domain |
 | Greenness | Sentinel-2 L2A COGs via Element 84 Earth Search STAC (`https://earth-search.aws.element84.com/v1`) | NDVI from B04/B08, read with `geotiff` range requests |
-| Weather | NWS `api.weather.gov` (points → hourly forecast), called from the device | free, no key, US only, needs a User-Agent |
+| Weather | NWS `api.weather.gov` (points → daily forecast or tee-time hourly lookup), called from the device | free, no key, US only, needs a User-Agent |
 | Booking channels | Detected from the course's own website (known engine signatures) + course-managed | links only |
 | Hole renders | Batch img2img over our own 3D capture: **local GPU by default** (SDXL + ControlNet canny, `tooling/gpu`), Replicate optional | labelled "AI-rendered"; strength capped at 0.72 so water/bunkers are never swapped |
 | Review summaries | **Local GPU by default** (Qwen3-8B on vLLM, `tooling/gpu`), Claude Batch optional; **public** in-app text only | see §4.6 |
@@ -150,7 +150,7 @@ service role (ETL) unless a policy below says otherwise. Helpers live in schema 
 - `hole_ratings(user_id, hole_id, rating smallint 0..20, created_at, updated_at,
   primary key(user_id, hole_id))`, RLS crud-own.
 - View `hole_rating_stats(hole_id, avg_rating numeric, rating_count int)` — only `count ≥ 3`.
-- Course ratings already exist (`place_logs.rating`, `place_rating_stats`).
+- Course ratings already exist (`place_logs.rating`, `place_rating_stats`). A successful individual played log opens the optional course rating sheet. On the course page the same sheet opens from **Rate the course** or **Edit your rating**. Saving a rating for an unplayed course also logs it as played. Existing round notes, note-sharing consent and optional condition reports retain their own fields and permissions.
 
 ### 4.5 Conditions
 - `course_greenness(place_id, observed_on date, ndvi real, status text check in
@@ -165,7 +165,7 @@ service role (ETL) unless a policy below says otherwise. Helpers live in schema 
 - Community aeration: a new condition kind `aeration` in the golf config (the DB already
   accepts any normalised kind ≤ 40 chars).
 - Golfer condition reports already exist (`report_condition`, `condition_summary`).
-- Weather is fetched on-device from NWS; nothing stored.
+- Weather is fetched on-device from NWS; nothing stored. The course page shows seven course-local calendar dates including today, with one NWS daytime forecast per date. Display a date, conditions, high, chance of precipitation and wind. Mark unavailable periods and measurements explicitly. The hourly endpoint remains available for workflows tied to a specific tee time. The course forecast expands inline.
 
 ### 4.6 Course DNA + AI summary
 - DNA lives in `places.attrs.dna` (written by ETL, validated by the golf attribute schema):
@@ -318,23 +318,28 @@ the mobile app (react-native-webview), as the course embed, and by the AI render
   texture and trees are drawn (the render pipeline waits on it).
 
 ### 5.2 Mobile app (Expo)
-**Navigation (decision 0004).** Three tabs, one per golfer intent:
-- **Explore** (`(tabs)/index`): two modes, Discover and Map, behind a compact segmented control.
-  The last-used mode is stored on the device (`explore-mode-v1`).
-  - Discover is built on-device from the bundled pin directory plus public reads.
-  - It is location-aware: a "Near me / {state}" header with a Change picker, stored in
-    `discover-area-v1`. The one-shot location is never stored.
-  - Each course appears at most once per feed (decision 0005). Feed order: spotlight trip idea →
-    near you → find your next round (Where should I play + quick filters) → worth the drive →
-    explore by experience (tiles that open the map filtered and centred) → editor's collections →
-    trip inspiration.
-  - Map is the V1 map: search, filters, preview card. Filters that match no bundled pin are
-    hidden.
-- **Trips** (`(tabs)/trips`): unchanged planner, trip ideas, community trips, your trips.
-- **My Golf** (`(tabs)/my-golf`): passport strip (name, collector rank badge `TOP n%`, Share →
-  the shareable map card, `ui/Passport`), then the footprint header (played, to play, states, lists) over
-  Played / Want to play / Lists / Stats panes. Replaces the My courses and Lists tabs and takes
-  the stats card from Profile.
+**Navigation (decision 0004).** Three tabs, one per golfer intent. A floating glass bar keeps Explore, Trips and My Golf in the same place. It uses an opaque fallback when Reduce Transparency is on. The tab bar hides on the full-screen Explore map and while typing. Photo-led top sections use sourced imagery and the existing collector card over cool neutral content surfaces.
+- **Explore** (`(tabs)/index`): the editorial Discover home and the existing Map use the same bundled catalogue.
+  The wider Map action and its Discover return replace the segment. The last-used mode is stored on the device
+  (`explore-mode-v1`); both views stay mounted once opened so the map camera, search and scroll position survive toggling.
+  - Explore includes the editorial lead, search, trip ideas, Experience categories, Courses worth playing, and curated lists.
+    The course finder at `/where-to-play` opens with nationwide editorial recommendations. Experience and destination
+    links scope the same results via `experience` and `region`. Sourced reasons and known access accompany recommendations.
+    The optional area picker accepts US cities and states from the bundled directory. Directory matches outside
+    editorial coverage appear after the recommendations. Filters and the result map are optional.
+    Save opens the existing collection picker. Add to trip writes the course to a draft's unscheduled shortlist.
+    Backends without trip shortlists show the existing itinerary action with its day assignment explained.
+    The Map retains local discovery at `/where-to-play?nearby=1` with its existing location and preference behavior.
+  - Four initial editorial guides use bundled course slugs and attributed existing imagery. `/guide/[slug]` is a guest
+    route that opens canonical course pages and official source links. Map actions on a guide use its directory anchor.
+    The guides contain neither live tee-time availability nor price estimates and introduce no server dependency.
+  - The full-screen Explore Map retains search, filters, location, play/save actions and canonical course links. The top toolbar always exposes the bundled course and destination search. Course results select and preview the matching pin. City and state results move the map. **List view** opens a sheet for nearby courses, the golfer’s custom lists and play statuses, editor’s collections, and saved or editorial trips. Each list with mapped courses can become its own layer. The camera fits the mapped courses and a labeled control clears the layer. The sheet reuses the existing list and trip reads and only offers a personal list to its owner. Search stays in the map toolbar. **Filters** opens a Liquid Glass sheet with wrapped options and an applied count on the toolbar control. Course filters apply to the active list layer when present and to the directory otherwise. The active layer name stays visible while editing filters. **This area** in List view links to the Nearby finder, which uses one-shot foreground location without storing device coordinates.
+  - Explore uses the dark Protomaps style by default. A build with `EXPO_PUBLIC_EXPLORE_AERIAL_TILE_URL` adds a USGS/NAIP-attributed, self-hosted XYZ raster over that basemap and below names and course pins. The aerial view is optional and requires no new paid map service.
+    Explicit search and filter actions can still send their own focus. Filters without matching bundled pins stay hidden.
+- **Trips** (`(tabs)/trips`) opens on My trips with manual creation, the AI planner, saved trips and tee-time reminders. Ideas contains editorial templates and published community trips. Opening, joining or copying a trip leads to its own itinerary at `/trip/[id]`. A blank trip starts with one empty day and flexible dates.
+- **My Golf** (`(tabs)/my-golf`) leads with the shareable collector card, a played-course logging action and links to Played, Want to play, Lists and Stats at `/collection/[pane]`. Played counts refer to unique courses. The map plots the contiguous US. The export retains the full collection counts.
+
+Manual saves match the original itinerary version and the original title and start date when writing those fields. Clients verify the returned day and stop ordering before confirming a save. A conflict leaves the editor draft available. Itineraries support 14 days and eight stops per day.
 
 **Search** (`lib/pins.ts`, `rankPlaces` / `searchAll`) runs offline over the bundled pins and is
 shared by Explore (Discover and Map), compare, onboarding, the trip editor and the trip planner.
@@ -359,11 +364,24 @@ to where the golfer was once a session exists (new accounts go to onboarding). `
 **Saving** is one sheet (`ui/SaveSheet`): opening it on an unsaved course puts it in Want to play
 (the default collection); the golfer can tick or untick any of their own lists. A played course
 shows "Played" instead of the Want-to-play box, because `place_logs` holds one status per
-course.
+course. Collection rows save directly to Want to play; the confirmation lets the golfer move
+the save to a named personal shortlist. Mark played changes the existing log and preserves
+named list memberships. Trips can copy selected slugs from Want to play or an owned list
+into a new draft’s Courses to consider, without dates or scheduled stops. The source list
+is reusable and stays independent of the draft.
+
+Course details displays Access for every course page, using the source-backed
+editorial value when available, then the existing directory value, then “Not
+listed.” Designer credits follow the same editorial-to-directory priority and
+are omitted when missing. Notable tournament results and co-host roles are
+bundled with supporting sources, keyed by exact course slug. An empty tournament
+list indicates a gap in editorial coverage. The facts display inline as text.
+Plan your visit links to an official website from the editorial course record or
+the existing directory when either is available.
 
 **Course page order** follows the golfer's relationship to the course: upcoming tee time →
 played → saved (want to play or in a list) → new. Each state has its own section order (e.g. a
-saved course leads with booking; a played one with your rating).
+saved course leads with booking, and a played one surfaces your saved score).
 
 Above those sections, every course page shows the same three blocks (decision 0005):
 - the primary actions **Save / Add to trip / Log play**;
@@ -415,6 +433,7 @@ the full nationwide `places.json`.
 |---|---|
 | `holes-v2` | `data/holes/{slug}.json` (hole lines, tees, greens, par, handicap, lengths, elevations) |
 | `dna` | `attrs.dna` in places.json |
+| `experience` | `apps/mobile/assets/data/course-experience-matches.json` from cached geographic data |
 | `scene` | `data/scenes/{slug}/{scene.json,terrain.png,aerial.jpg}` |
 | `greenness` | `data/greenness/{slug}.json` |
 | `booking-detect` | `data/booking/{slug}.json` |
@@ -427,6 +446,7 @@ the full nationwide `places.json`.
 ## 6.1 Pin tags (pins.json) for the new map filters
 
 `etl pins` emits these tags (the golf config's `pinFilters` use the same keys):
+- **Access**: public and municipal sources qualify for the public filter. Private, semi-private and resort access retain their own categories. Unknown access produces no access tag.
 - **Setting** (facts from geometry, decision 0005): `near-coast` (within 3 km of an OSM
   coastline), `arid` (desert climate), `wooded`, `open`.
 - **Style**: `parkland`, `links`, `desert`, `coastal`, `mountain`, taken only from
@@ -440,9 +460,112 @@ Pins built before DNA carry the V1 setting keys (`coastal`, `desert`, `mountain`
 translates them on load (`apps/mobile/src/lib/pins.ts`) until pins.json is regenerated. Filters
 with zero matching pins are hidden.
 
+## 6.2 Explore Experience
+
+Experience is a multi-label discovery filter. The app combines reviewed,
+course-specific evidence with the separate generated Experience catalogue.
+Existing map filters and place metadata keep using `pins.json`. Course names,
+centroid-only scenery and generic course style tags cannot add a course to
+the Experience catalogue. Reviewed recommendations keep their reasons and
+remain ahead of the directory matches.
+
+The batch generator uses cached OSM hole lines. A numbered, adequately mapped
+routing is required for Desert, Woodland and Wide Open. Coastal accepts the
+full routing share or substantial shoreline play measured on individually
+numbered holes. Course-specific operator evidence can qualify specific layouts
+that are missing from the geometry, including the Ocean South course at
+Pelican Hill and Monarch Beach Golf Links. City selection limits to a 55 km
+radius and sorts by straight-line distance. State and national searches
+can feature editorial picks. Coastal discovery lists shoreline, operator-verified
+ocean views, and near-coast settings with distinct row labels. National and state
+sections put stronger coastal evidence first. City results sort by distance. A named course search also shows other directory
+matches with a separate heading while preserving location and access filters.
+The area action clears the type and course-name search to expose the rest of the local directory.
+
+Courses retain every supported Experience. Course Details shows one primary
+type and the secondary types. Documented editorial choices take
+precedence over the default specificity order (Links, Coastal, Desert,
+Mountain, Woodland, Wide Open). Insufficient evidence leaves a course
+unclassified. Publicly named layouts can resolve to their existing facility
+without creating fictitious place IDs. A separate course with no canonical
+record goes through the existing supplemental catalogue and server load
+before its pin is released.
+
+Desert requires an EPA desert ecoregion and desert ground cover along the
+routing. Woodland and Wide Open sample tree cover along both sides of the
+holes. Mountain combines the GMBA standard range boundaries with robust
+local elevation relief. Links and Links-style come from reviewed, course-specific
+evidence. Individual courses can match more than one Experience.
+
+`pnpm --filter @marker/etl etl experience` rebuilds the offline asset from
+`tooling/etl/data`. Set up the geographic inputs first. Pass `--out=FILE` for a trial
+run, and `--state=XX` for a regional run with a separate output. The app asset
+contains qualifying course slugs, a rule version and coverage counts.
+
+Prepare the local geography once with Python 3.11+ and `pyshp==3.0.3`,
+`pyproj==3.7.2` and `shapely==2.1.2`. Put the source archives in one directory
+and run `python3 tooling/etl/scripts/prepare-experience-geography.py SOURCE_DIR`
+from the repo root. The three archive names are `gmba.zip` for the
+[GMBA v2 Standard basic inventory](https://data.earthenv.org/mountains/standard/GMBA_Inventory_v2.0_standard_basic.zip),
+`epa.zip` for the contiguous U.S. Level III shapefile on the
+[EPA ecoregions page](https://www.epa.gov/eco-research/level-iii-and-iv-ecoregions-continental-united-states),
+and `census-coastline.zip` for
+[2025 TIGER/Line coastline](https://www2.census.gov/geo/tiger/TIGER2025/COASTLINE/tl_2025_us_coastline.zip).
+The batch reads the existing state-level `raw-holes-geom` cache and uses
+[ESA WorldCover 2021 v200](https://doi.org/10.5281/zenodo.7254221)
+and [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
+when preparing new state results.
+
+`python3 tooling/etl/scripts/prepare-experience-footprints.py` reads the local
+Protomaps US PMTiles archive. Python also needs `pmtiles==3.7.0` and
+`mapbox-vector-tile==2.2.0`. The preparation queries mapped golf footprints
+near marine shore and in the four desert ecoregions. It joins polygons by
+exact OSM way or relation identity and skips clipped or ambiguous shapes.
+Within 500 m of marine shoreline, at least 3 hectares and 10% of the mapped
+golf property, or at least 10 hectares, can qualify a course as a shoreline
+course. A documented ocean view can qualify independently. At least half of the
+footprint and at least 3 hectares within 2 km of marine shore qualify a
+course as near the coast. That measurement conveys proximity
+alone. A near-coast setting from footprint proximity remains secondary
+when another verified type is present.
+A desert footprint sampled using WorldCover qualifies with 25% scrub, bare
+or sparse land cover. Footprint and hole-route coverage are reported
+independently. Nationwide generation stops on a missing state extract or a
+source read error. Regression checks verify directory identity, evidence
+and search visibility against operator and other authoritative references.
+
+State checkpoints stay in the ignored
+`tooling/etl/data/experience` cache. Use `--force` to refresh them.
+
+Coastal qualifies with 20% of mapped routing length within 500 m of marine
+shore, or at least two numbered holes that each play mostly within that
+distance, totaling at least 250 m of near-shore play across those holes.
+Lake shore and generic location tags cannot qualify. Woodland requires at
+least half the holes to have 40% tree cover. Wide Open requires at least two
+thirds of holes to have at most 15% trees and at least 60% open land. Desert
+requires at least half the holes to have 30% scrub, bare or sparse ground
+within EPA ecoregions 13, 14, 24 or 81. Mountain uses range membership
+and the 90th-minus-10th percentile elevation across a 5 km radius, with
+a 200 m threshold. Missing measurements count toward none of the thresholds.
+As evidence becomes available, a future batch can add more courses.
+The app links to the geographic credits from Experience filters.
+
 ## 7. Secrets / env (never in the app bundle)
 
 Server/ETL: `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`, `REPLICATE_API_TOKEN`,
 `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `R2_*`, `ADMIN_USER_IDS`, `EMBED_HASH_SALT`.
 App (public): `EXPO_PUBLIC_TILE_BASE` (worker origin), `EXPO_PUBLIC_GOLFNOW_AFFILIATE_ID`,
 `EXPO_PUBLIC_NWS_USER_AGENT`.
+
+### Trip creation and course planning
+Trips is a single library with upcoming plans, drafts, inline history, and editorial and community ideas. Trips without scheduled rounds stay in Drafts even when dated. Explore's existing template links scroll to and expand the matching idea in the library.
+
+The trip builder searches the same bundled place and geography index as Explore. A destination or selected courses lead to the shared essentials form. Editorial ideas retain their existing copy and planning actions. A blank draft opens the existing editable trip with one flexible day. Dates determine inclusive calendar duration. The per-golfer USD green-fee target records intent, independent of directory price coverage. Trip requests retain group size and the budget target. Manual and anchored plans use ordinary inserts. Anchored starts preserve selected courses as locks and can use the existing planner within the trip.
+
+State searches show courses from that state. Exact city searches offer all indexed state matches for that city and label which city and state the nearby results describe. The planner's existing `region` field accepts city names, state names or codes, and `City, ST` or `City, State Name`. For qualified cities the edge function resolves only courses in the selected state. It returns `region_not_found` for a missing qualified location. Deploy that additive edge change before the client that sends qualified cities.
+
+Trip-area suggestions and new assisted plans exclude known private courses by default. New course suggestions exclude miniature golf and source-verified permanent closures. Direct course searches and the planner's explicit Private preference still support them. Shared, source-linked access overrides document verified visitor rules for the destinations reviewed. Course access and booking rules do not confirm tee-time availability.
+
+The additive trip workspace migration stores shortlisted directory slugs, locked scheduled course IDs, and explicit completion on the existing RLS-protected trip row. Trip destination recommendations use the same stored slugs for the inline Courses to consider section. Owners can insert the first unscheduled course atomically with an empty itinerary after the recommendation-draft column grant is applied. Later adds and day assignments use the existing version checks, with assignment removing the unscheduled entry in the itinerary update. Recommendations and their sourced reasons use the bundled directory and editorial guides without spending a planner turn. Workspace edits compare the trip version. A database trigger protects course identity across manual edits, AI writes and undo. A lock permits moving the course. Public template copies start with independent planning state.
+
+The workspace shows a cover from existing course photography when available, a compact trip map, and the itinerary in one scroll. The expanded map can seed the manual course picker with nearby candidates from the bundled directory. This uses the selected course as its geographic anchor and does not require location permission or a new service. Personal visit times are independent from trip stops, so a plan row cannot imply a confirmed reservation.

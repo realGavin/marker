@@ -2,6 +2,14 @@
   "comment": "Real courses missing from OSM, added manually with verified coordinates. Merged during transform with source='manual'. Dedupe handles the day OSM catches up.",
   "courses": [
     {
+      "name": "Old Macdonald",
+      "state": "OR",
+      "city": "Bandon",
+      "lat": 43.19899,
+      "lng": -124.39075,
+      "attrs": { "holes": 18, "par": 71, "access": "resort", "website": "https://bandondunesgolf.com/golf/golf-courses/old-macdonald-golf-course/" }
+    },
+    {
       "name": "Pacific Dunes",
       "state": "OR",
       "city": "Bandon",

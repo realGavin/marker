@@ -17,6 +17,16 @@ switch (cmd) {
     await pins(out ? resolve(out) : undefined);
     break;
   }
+  case "experience": {
+    const out = process.argv.find((arg) => arg.startsWith("--out="))?.slice(6);
+    const state = process.argv.find((arg) => arg.startsWith("--state="))?.slice(8).toUpperCase();
+    await (await import("./experience/index.js")).buildExperience({
+      out: out ? resolve(out) : undefined,
+      state,
+      refresh: process.argv.includes("--force"),
+    });
+    break;
+  }
   // ---- V2 (contract docs/v2/architecture.md §6); all take --slug/--course/--all/--dry-run
   case "course":
     await (await import("./v2/course.js")).selectCourses(parseArgs(process.argv.slice(3)));
@@ -134,7 +144,7 @@ switch (cmd) {
       "usage: pnpm etl <extract|transform|report|load|all|" +
         "extract-holes|enrich-holes|enrich-par|extract-holes-geom|enrich-length|" +
         "enrich-elevation|enrich-setting|enrich-wind|enrich-season|enrich-wikidata|enrich-city|" +
-        "report-intel|pins|seed-lists|embed|describe|icon|scrub|photos|photos-report|photos-upload|" +
+        "report-intel|pins|experience|seed-lists|embed|describe|icon|scrub|photos|photos-report|photos-upload|" +
         "course|holes-v2|scene|dna|greenness|booking-detect|summarize|load-v2> " +
         "[--force] [--state=XX] [--limit=N] [--redo-sparse] [--out=FILE] [--provider local|anthropic]\n" +
         "V2 commands: --slug <slug> (repeatable) | --course <way/123|relation/123> | --all, plus --dry-run",

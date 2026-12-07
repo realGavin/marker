@@ -1,5 +1,7 @@
+import { useHeaderHeight } from "expo-router/react-navigation";
 import React from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Text } from "./Typography";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { colors, spacing, type, radii } from "./theme";
@@ -10,9 +12,10 @@ import { usePurchases } from "../providers/purchases";
 /** My Golf → Stats pane (moved from Profile): played courses by state. Pro feature, unchanged. */
 export function GolfStats({ logs }: { logs: MyLog[] }) {
   const router = useRouter();
+  const headerHeight = useHeaderHeight();
   const { isPro } = usePurchases();
   return (
-    <ScrollView contentContainerStyle={{ padding: spacing.md, paddingTop: 0 }}>
+    <ScrollView contentInsetAdjustmentBehavior="never" contentContainerStyle={{ padding: spacing.md, paddingTop: headerHeight }}>
       <View style={styles.card}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs }}>
           <Text style={type.heading}>Played, by state</Text>

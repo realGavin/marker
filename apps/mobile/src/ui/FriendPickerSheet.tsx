@@ -1,5 +1,6 @@
 import React from "react";
-import { FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { FlatList, Modal, Pressable, StyleSheet, View } from "react-native";
+import { Text } from "./Typography";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { colors, radii, spacing, type } from "./theme";
 import { useFriends, type Friend } from "../lib/data";

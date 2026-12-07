@@ -1,11 +1,13 @@
 import React, { useRef, useState } from "react";
-import { Alert, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, Share, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text } from "./Typography";
 import { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
 import { BUTTON_H, colors, radii, spacing, type } from "./theme";
 import { useMyLogs, useMyRank, useProfile } from "../lib/data";
+import { EditorialGlass } from "./EditorialChrome";
 import { ShareCard } from "./ShareCard";
 
 /**
@@ -33,8 +35,14 @@ export function RankBadge({ text }: { text: string }) {
 }
 
 /** The map card plus "Share my card" (image) and "Invite friends" (text). */
-export function PassportCard() {
-  const { data: logs } = useMyLogs();
+export function PassportCard({ compact = false, cardFrame, shareStyle, inviteStyle, glassShare = false }: {
+  compact?: boolean;
+  cardFrame?: StyleProp<ViewStyle>;
+  shareStyle?: StyleProp<ViewStyle>;
+  inviteStyle?: StyleProp<ViewStyle>;
+  glassShare?: boolean;
+}) {
+  const { data: logs, isError, refetch } = useMyLogs();
   const { handle, badge } = usePassport();
   const cardRef = useRef<View>(null);
   const [sharing, setSharing] = useState(false);
@@ -56,17 +64,35 @@ export function PassportCard() {
     }
   };
 
+  if (!logs) {
+    return (
+      <View style={cardFrame}>
+        {isError ? (
+          <Pressable accessibilityRole="button" onPress={() => refetch()} style={styles.inviteButton}>
+            <Text style={type.body}>Couldn’t load your card. Try again</Text>
+          </Pressable>
+        ) : <ActivityIndicator accessibilityLabel="Loading collector card" style={{ margin: spacing.lg }} />}
+      </View>
+    );
+  }
   return (
     <View>
-      <View ref={cardRef} collapsable={false}>
-        <ShareCard logs={logs ?? []} handle={handle} badge={badge} />
+      <View style={cardFrame}>
+        <View ref={cardRef} collapsable={false}>
+          <ShareCard logs={logs} compact={compact} handle={handle} badge={badge} />
+        </View>
       </View>
-      <Pressable style={[styles.shareButton, sharing && { opacity: 0.6 }]} onPress={share} disabled={sharing}>
-        <Ionicons name="share-outline" size={19} color="#FFF" />
-        <Text style={styles.shareText}>{sharing ? "Preparing…" : "Share my card"}</Text>
+      <Pressable accessibilityRole="button"
+        style={[compact ? styles.compactShare : styles.shareButton, glassShare && styles.glassShare, shareStyle, sharing && { opacity: 0.6 }]}
+        onPress={share} disabled={sharing}>
+        {glassShare && <EditorialGlass radius={24} />}
+        <Ionicons name="share-outline" size={19} color={compact && !glassShare ? colors.primary : "#FFF"} />
+        <Text style={[styles.shareText, compact && !glassShare && { color: colors.primary }, glassShare && styles.glassShareText]}>{sharing ? "Preparing…" : "Share my card"}</Text>
       </Pressable>
-      <Pressable
-        style={styles.inviteButton}
+      {!compact && <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Invite friends"
+        style={[styles.inviteButton, inviteStyle]}
         onPress={() =>
           Share.share({
             message: `I'm logging every one of my ${skin.vocab.places} on ${skin.vocab.appName}${handle ? ` — I'm @${handle}` : ""}. Get it and send me your card!`,
@@ -75,49 +101,8 @@ export function PassportCard() {
       >
         <Ionicons name="person-add-outline" size={18} color={colors.primary} />
         <Text style={styles.inviteText}>Invite friends</Text>
-      </Pressable>
+      </Pressable>}
     </View>
-  );
-}
-
-/** My Golf header strip: who you are, your rank, and a door to the share card. */
-export function PassportStrip() {
-  const { name, badge, topPercent } = usePassport();
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <View style={styles.strip}>
-        <View style={{ flex: 1 }}>
-          <View style={styles.nameRow}>
-            <Text style={[type.body, { fontWeight: "700", flexShrink: 1 }]} numberOfLines={1}>
-              {name ?? "Your golf"}
-            </Text>
-            {badge && <RankBadge text={badge} />}
-          </View>
-          <Text style={type.caption} numberOfLines={1}>
-            {badge ? `Top ${topPercent}% of collectors — keep going.` : `Your ${skin.vocab.place} map, ready to share.`}
-          </Text>
-        </View>
-        <Pressable style={styles.stripShare} onPress={() => setOpen(true)} hitSlop={6} accessibilityLabel="Share your golf map">
-          <Ionicons name="share-outline" size={16} color={colors.primary} />
-          <Text style={styles.stripShareText}>Share</Text>
-        </Pressable>
-      </View>
-      <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setOpen(false)}>
-        <View style={styles.sheet}>
-          <View style={styles.sheetHeader}>
-            <Text style={type.heading}>Share your golf map</Text>
-            <Pressable onPress={() => setOpen(false)} hitSlop={10} accessibilityLabel="Close">
-              <Ionicons name="close" size={24} color={colors.textPrimary} />
-            </Pressable>
-          </View>
-          <ScrollView contentContainerStyle={{ paddingBottom: spacing.xl }}>
-            <Text style={[type.caption, { marginBottom: spacing.md }]}>Your collection, your rank, one card.</Text>
-            <PassportCard />
-          </ScrollView>
-        </View>
-      </Modal>
-    </>
   );
 }
 
@@ -156,25 +141,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   inviteText: { color: colors.primary, fontSize: 15, fontWeight: "700" },
-  strip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    marginHorizontal: spacing.page,
-    marginTop: spacing.xs,
-    marginBottom: spacing.sm,
-  },
-  nameRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  stripShare: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 12,
-    height: 34,
-    borderRadius: radii.chip,
-    backgroundColor: colors.surface,
-  },
-  stripShareText: { color: colors.primary, fontSize: 14, fontWeight: "600" },
-  sheet: { flex: 1, backgroundColor: colors.background, paddingHorizontal: spacing.page, paddingTop: spacing.lg },
-  sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.xs },
+  compactShare: { minHeight: 44, flexDirection: "row", gap: spacing.xs, alignItems: "center", alignSelf: "flex-end" },
+  glassShare: { alignSelf: "stretch", minHeight: 48, justifyContent: "center", gap: spacing.sm },
+  glassShareText: { fontWeight: "600" },
 });

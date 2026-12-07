@@ -10,8 +10,8 @@ import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import { REPO } from '../harness.mjs';
 
-const STUB = 'export default class Anthropic { constructor() { this.messages = { create: async () => {'
-  + ' globalThis.__modelCalls = (globalThis.__modelCalls ?? 0) + 1; throw new Error("stub model"); } }; } }';
+const STUB = 'export default class Anthropic { constructor() { this.messages = { create: async (body) => {'
+  + ' globalThis.__modelCalls = (globalThis.__modelCalls ?? 0) + 1; globalThis.__candidateBlock = body.system[1].text; throw new Error("stub model"); } }; } }';
 registerHooks({
   resolve(spec, ctx, next) {
     if (spec.startsWith('npm:@anthropic-ai/sdk')) {
@@ -157,4 +157,79 @@ test('a failing claim RPC is a 503 quota_unavailable, never an unmetered turn', 
   assert.equal(res.status, 503);
   assert.deepEqual(await res.json(), { error: 'quota_unavailable' });
   assert.equal(globalThis.__modelCalls, 0);
+});
+
+test('qualified cities query the selected state and send its coordinates to candidate retrieval', async () => {
+  for (const [region, state, lat, lng] of [
+    ['Portland, ME', 'ME', 43.66, -70.26],
+    ['Portland, Oregon', 'OR', 45.52, -122.68],
+  ]) {
+    calls = [];
+    const base = routes({});
+    route = (call) => {
+      const url = new URL(call.url);
+      if (url.pathname === '/rest/v1/places') {
+        assert.equal(url.searchParams.get('city'), 'ilike.Portland');
+        assert.equal(url.searchParams.get('region'), `eq.${state}`);
+        return Response.json({
+          features: [{ properties: { region: state }, geometry: { coordinates: [lng, lat] } }],
+        });
+      }
+      if (url.pathname === '/rest/v1/rpc/places_near') return Response.json([]);
+      return base(call);
+    };
+    await post({ mode: 'create', input: { region, days: 1 } });
+    const nearby = calls.find((call) => call.url.includes('/rpc/places_near'));
+    assert.ok(nearby, region);
+    const params = new URL(nearby.url).searchParams;
+    assert.equal(Number(params.get('center_lat')), lat);
+    assert.equal(Number(params.get('center_lng')), lng);
+    assert.equal(claims().length, 0);
+  }
+});
+
+test('an unsupported qualified location never falls back to a same-name city or claims a turn', async () => {
+  for (const region of ['Portland, HI', 'Portland, UK', 'St Andrews, Scotland', '%, CA']) {
+    calls = [];
+    const res = await postWithEmptyGeography(region);
+    assert.equal(res.status, 422, region);
+    assert.deepEqual(await res.json(), { error: 'region_not_found' });
+    assert.equal(claims().length, 0);
+    assert.ok(!calls.some((call) => call.url.includes('places_near')));
+  }
+});
+
+function postWithEmptyGeography(region) {
+  route = routes({});
+  return post({ mode: 'create', input: { region, days: 1 } });
+}
+
+test('visitor candidates exclude verified private courses by default and carry verified booking rules', async () => {
+  const publicCourse = { ...ROW, slug: 'riverside-golf-course-me' };
+  const privateCourse = { ...ROW, id: 'cccccccc-0000-4000-8000-000000000004',
+    slug: 'portland-country-club-me', attrs: { access: 'public' } };
+  const resort = { ...ROW, id: 'cccccccc-0000-4000-8000-000000000005', slug: 'pebble-beach-golf-course-ca' };
+  const anotherPrivate = { ...ROW, id: 'cccccccc-0000-4000-8000-000000000006',
+    slug: 'an-unreviewed-private-course', attrs: { access: 'private' } };
+  const miniature = { ...ROW, id: 'cccccccc-0000-4000-8000-000000000007',
+    slug: 'mount-atlanticus-miniature-golf-sc', name: 'Mount Atlanticus Miniature Golf', attrs: { access: 'public' } };
+  const closed = { ...ROW, id: 'cccccccc-0000-4000-8000-000000000008',
+    slug: 'river-oaks-golf-plantation-sc', name: 'River Oaks Golf Plantation', attrs: { access: 'public' } };
+  const base = routes({ tier: 'pro', claim: 'dddddddd-0000-4000-8000-000000000004' });
+  route = (call) => call.url.includes('/rest/v1/rpc/places_near')
+    ? Response.json([privateCourse, resort, publicCourse, anotherPrivate, miniature, closed]) : base(call);
+  const candidatesFor = async (golfers, styles = []) => {
+    globalThis.__candidateBlock = undefined;
+    await post({ mode: 'create', input: { region: 'CA', days: 1, golfers, styles } });
+    assert.ok(globalThis.__candidateBlock);
+    return JSON.parse(globalThis.__candidateBlock.split('\n')[1]);
+  };
+  const solo = await candidatesFor(1);
+  assert.deepEqual(solo, await candidatesFor(4));
+  assert.deepEqual(solo.map((course) => [course.id, course.access]),
+    [[publicCourse.id, 'public'], [resort.id, 'resort']]);
+  assert.match(solo[1].booking_rules, /resort-stay rules/);
+  const privatePlan = await candidatesFor(4, ['private']);
+  assert.ok(privatePlan.some((course) => course.id === privateCourse.id && course.access === 'private'));
+  assert.ok(!privatePlan.some((course) => course.id === miniature.id || course.id === closed.id));
 });
