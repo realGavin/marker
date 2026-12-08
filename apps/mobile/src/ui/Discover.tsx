@@ -29,9 +29,12 @@ import { useRequireSignIn } from "../providers/auth";
 import type { ExploreFocusRequest as FocusRequest } from "./ExploreMap";
 
 const exploreLeadPhoto = require("../../assets/editorial/misty-coastal-links-at-dawn.png");
+const sonoranExploreCover = require("../../assets/explore/sonoran-desert-escape.jpg");
 const catalogue = new Map(pins.map((pin) => [pin.slug, pin]));
 const escapes = Object.entries(editorialTripCovers).flatMap(([slug, cover]) =>
-  cover && skin.tripTemplates.some((idea) => idea.slug === slug) ? [{ slug, cover }] : [],
+  cover && skin.tripTemplates.some((idea) => idea.slug === slug)
+    ? [{ slug, cover: slug === "scottsdale-winter" ? { ...cover, source: sonoranExploreCover } : cover }]
+    : [],
 );
 /** Explore connects editorial destinations, course search and the course finder. */
 export function Discover({
