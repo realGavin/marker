@@ -6,10 +6,10 @@
 export const env = {
   supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL ?? "",
   supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? "",
-  /** z/x/y vector-tile endpoint. Dev default: local pmtiles server. */
+  /** Marker-hosted vector tiles by default. Local development can override the URL. */
   tileUrl:
-    process.env.EXPO_PUBLIC_TILE_URL ??
-    "http://127.0.0.1:8082/basemap-us/{z}/{x}/{y}.mvt",
+    process.env.EXPO_PUBLIC_TILE_URL?.trim() ||
+    "https://marker-tiles.shuozeng21.workers.dev/basemap-us/{z}/{x}/{y}.mvt",
   /** Optional self-hosted USGS/NAIP-derived XYZ tiles for the Explore aerial view. */
   exploreAerialTileUrl: process.env.EXPO_PUBLIC_EXPLORE_AERIAL_TILE_URL ?? "",
   /** Aerial photo endpoint; {slug} is replaced per place. Empty = no photos. */

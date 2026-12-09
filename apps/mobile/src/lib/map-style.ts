@@ -3,8 +3,8 @@ import { env } from "./env";
 
 /**
  * Basemap style assembled locally from the Protomaps layer definitions —
- * tiles come from OUR host (dev: local pmtiles server; prod: Cloudflare R2 +
- * worker), never a metered map API. Fonts/sprites are static Protomaps assets.
+ * tiles use Marker's hosted worker by default or an explicitly configured
+ * local tile server. Fonts and sprites are static Protomaps assets.
  */
 const ASSETS = "https://protomaps.github.io/basemaps-assets";
 
