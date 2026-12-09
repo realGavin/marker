@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { Alert, Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, Share, StyleSheet, View } from "react-native";
+import { Text } from "./Typography";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
 import { colors, spacing, type } from "./theme";
@@ -14,11 +15,9 @@ import {
 } from "../lib/data";
 import { cancelVisitReminders } from "../lib/reminders";
 import { FriendPickerSheet } from "./FriendPickerSheet";
-import { TravelMinutesRow } from "./TravelMinutes";
 
 /**
- * One row in an upcoming-visit list: date, this device's travel time, the
- * member count when shared, and the owner- or member-appropriate action.
+ * One row in an upcoming-visit list: date, the member count when shared, and the owner- or member-appropriate action.
  * Owners delete (unchanged — direct DELETE is still allowed); everyone else
  * leaves via `leave_visit`, which then cancels this device's own reminders
  * for it (each device schedules its own — there's no push server to fan
@@ -81,7 +80,7 @@ export function VisitTimeRow({
       // booking. There's no push server, so the clause at the end matters:
       // without it, the sender could easily think tapping share notified
       // the other person's phone, which it never does.
-      message: `Join my ${visitTimeLower} reminder in ${skin.vocab.appName}: open the app, go to Trips, tap "Join a ${visitTimeLower} reminder", and enter code ${visit.invite_code}. You'll get your own reminder, timed to your own travel time, once you join and open the app.`,
+      message: `Join my ${visitTimeLower} reminder in ${skin.vocab.appName}: open the app, go to Trips, tap "Join a ${visitTimeLower} reminder", and enter code ${visit.invite_code}. Join at least 24 hours before the tee time to get a reminder on your device.`,
     }).catch(() => {});
   };
 
@@ -133,7 +132,6 @@ export function VisitTimeRow({
           />
         </Pressable>
       </View>
-      <TravelMinutesRow visit={visit} />
       {visit.is_owner && (
         <FriendPickerSheet
           visible={friendPickerOpen}

@@ -1,9 +1,10 @@
 import React, { useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import { Text, TextInput } from "./Typography";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { colors, spacing, type } from "./theme";
+import { colors, spacing, type, radii } from "./theme";
 import { useRefineTripPlan, useUndoTripPlan, type TripItinerary } from "../lib/data";
 
 interface LogLine {
@@ -94,6 +95,7 @@ export function TripConversation({
         // Same paywall trips.tsx routes to on a blocked create — a free-tier
         // user spending their one refinement is the same "you're out, here's
         // the upsell" moment, not an error to apologize for.
+        setErrorText("Free accounts get one AI refinement. Marker Pro lets you keep tuning trips.");
         router.push("/paywall");
       } else if (code === "conflict") {
         // The turn is claimed before the model call, so a 409 here means
@@ -217,7 +219,7 @@ const styles = StyleSheet.create({
     flex: 1,
     borderWidth: 1,
     borderColor: "#DADAD6",
-    borderRadius: 3,
+    borderRadius: radii.control,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
     backgroundColor: colors.surface,

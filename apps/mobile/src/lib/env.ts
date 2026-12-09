@@ -6,12 +6,23 @@
 export const env = {
   supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL ?? "",
   supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? "",
-  /** z/x/y vector-tile endpoint. Dev default: local pmtiles server. */
+  /** Marker-hosted vector tiles by default. Local development can override the URL. */
   tileUrl:
-    process.env.EXPO_PUBLIC_TILE_URL ??
-    "http://127.0.0.1:8082/basemap-us/{z}/{x}/{y}.mvt",
+    process.env.EXPO_PUBLIC_TILE_URL?.trim() ||
+    "https://marker-tiles.shuozeng21.workers.dev/basemap-us/{z}/{x}/{y}.mvt",
+  /** Optional self-hosted USGS/NAIP-derived XYZ tiles for the Explore aerial view. */
+  exploreAerialTileUrl: process.env.EXPO_PUBLIC_EXPLORE_AERIAL_TILE_URL ?? "",
   /** Aerial photo endpoint; {slug} is replaced per place. Empty = no photos. */
   photoUrl: process.env.EXPO_PUBLIC_PHOTO_URL ?? "",
+  /**
+   * Tile-worker origin (architecture §2/§7), e.g. https://marker-tiles.example.workers.dev.
+   * Serves /viewer/, /scenes/, /views/ and /ugc/. Empty = no 3D viewer or hole images.
+   */
+  tileBase: (process.env.EXPO_PUBLIC_TILE_BASE ?? "").replace(/\/+$/, ""),
+  /** Public GolfNow affiliate id (not a secret); empty = no affiliate param appended. */
+  golfnowAffiliateId: process.env.EXPO_PUBLIC_GOLFNOW_AFFILIATE_ID ?? "",
+  /** User-Agent sent to api.weather.gov, which asks clients to identify themselves. */
+  nwsUserAgent: process.env.EXPO_PUBLIC_NWS_USER_AGENT || "MarkerGolf/2.0 (weather lookup)",
 };
 
 /** Aerial photo URL for a place, or null when photos aren't configured. */

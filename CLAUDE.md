@@ -1,25 +1,28 @@
-# Marker — project constitution
+# Marker Golf — project constitution
 
-"Letterboxd/AllTrails for golf courses" (working title Marker). Golf is skin #1 of a niche-agnostic engine. Full design: `docs/architecture.md`. Decisions log: `docs/decisions/`.
+A golf app: see the course before you book. Map every US course, preview every hole in 3D, check the course's character and current conditions, decide where to play, log rounds and bucket lists, and plan golf trips with a grounded AI planner. Original design: `docs/architecture.md`. **V2 contract: `docs/v2/architecture.md`.** Decisions log: `docs/decisions/` (V2 repositioning: `0003`).
 
-## Non-negotiable constraints
-1. **Engine purity**: engine code (`apps/mobile`, `packages/core`) must never contain niche vocabulary (golf/course/played/…). Skins (`packages/skins/*`) own vocabulary, theme, attribute schemas, curated seeds, prompts. Enforced: `pnpm lint:purity`.
-2. **Flat infra cost**: no metered map/places/geocoding APIs, ever. Basemap = self-hosted PMTiles on Cloudflare R2. Course pins = static JSON + on-device clustering.
-3. **AI cost ≈ zero per user**: descriptions/embeddings are one-time batch jobs. The ONLY live per-user AI is the Trip Planner (Claude Haiku, subscriber-gated, fair-use capped) and it must be grounded: retrieve real candidates from DB → model picks by ID → server validates IDs → client renders from DB rows. No price claims unless a stored green-fee band exists.
-4. **Strict isolation**: every user table has RLS; entitlements written only by RevenueCat webhook; secrets only in server-side env (never in the app bundle, never in chat).
-5. **Stay in lane**: no GPS rangefinder, no hole-by-hole data, no licensed scorecards, no tee-time booking.
+## Constraints
+1. **Golf-first**: Marker is a golf product, not a niche-agnostic engine. Golf vocabulary is welcome everywhere. `packages/skins/golf` remains the golf config module (theme, labels, attribute schema, seeds, booking channel catalogue); new logic may live in the app.
+2. **Flat infra cost**: no metered map/places/geocoding/routing APIs. Basemap = self-hosted PMTiles on Cloudflare R2; course pins = static JSON + on-device clustering; 3D scenes, renders and photos are static files on R2 behind the tile worker. Drive times are labelled estimates, never a routing API.
+3. **AI cost bounded by the catalogue, not by users**: descriptions, embeddings, hole renders and review summaries are per-course batch jobs with budget caps. The ONLY live per-user AI is the Trip Planner (subscriber-gated, fair-use capped, grounded: DB candidates → model picks by ID → server validates → client renders DB rows). No price claims unless a stored green-fee band exists. AI imagery is always labelled "AI-rendered".
+4. **Strict isolation**: every user table has RLS; consumer entitlements written only by the RevenueCat webhook, course subscriptions only by the Stripe webhook; secrets only in server-side env (never in the app bundle, never in chat).
+5. **Honest data**: facts come from sources; derived numbers (DNA metrics, estimated lengths, drive times, greenness) are marked derived. Featured (paid) courses are always labelled and never reordered into organic results.
+6. **Lane**: hole-by-hole data from open sources is in scope. Tee-time booking is handled by partners: we link out (GolfNow, Supreme Golf, course sites) and never take a booking or a payment. No rangefinder: GPS is used only to prompt a tee photo, never to show distances. No licensed scorecards.
 
 ## Layout
-- `apps/mobile` — Expo (SDK 57) + expo-router; THE ENGINE. Dev build required (MapLibre native module) — Expo Go won't work from M2 on.
-- `packages/core` — skin contract + domain types.
-- `packages/skins/golf` — golf skin (config/data only, no app logic).
-- `tooling/etl` — course data pipeline (OSM/Overture → Postgres).
-- `supabase/` — SQL migrations (RLS policies live with the tables).
-- `scripts/` — repo tooling (purity lint).
+- `apps/mobile` — Expo (SDK 57) + expo-router app. Dev build required (MapLibre native module) — Expo Go won't work.
+- `packages/core` — shared domain types (+ the legacy config contract the golf module implements).
+- `packages/skins/golf` — golf config module (config/data, URL builders).
+- `packages/viewer` — three.js 3D course viewer (tee view, flyover, overview), built to one HTML file.
+- `tooling/etl` — course data pipeline (OSM/Overture/USGS/Sentinel → Postgres + R2).
+- `tooling/render` — batch AI hole renders.
+- `supabase/` — SQL migrations (RLS policies live with the tables), edge functions, tests.
+- `infra/tile-worker` — Cloudflare worker: tiles, photos, scenes, viewer, course embed, course dashboard.
 
 ## Commands
 - `pnpm install` (root) — hoisted node-linker (see .npmrc), required for Metro.
-- `pnpm verify` — typecheck all packages + engine-purity lint. Run before considering any task done.
+- `pnpm verify` — typecheck all packages + database tests. Run before considering any task done.
 - `cd apps/mobile && pnpm start` — Metro; `pnpm ios` — build+run simulator (needs full Xcode).
 
 ## Build gotchas (learned)
@@ -34,10 +37,8 @@
 
 ## Conventions
 - TypeScript strict; zod at all data boundaries.
-- Engine reads all niche content via the active `Skin` (see `packages/core/src/skin.ts`); the single skin injection point is `apps/mobile/src/skin.ts`.
-- User-facing copy in the engine must come from `skin.vocab` or be niche-neutral.
-- DB naming is generic: places, place_logs, lists — never niche terms.
-- Milestones M0–M8 (docs/architecture.md §4); demo definition-of-done to Gavin at each boundary before advancing.
+- Existing applied tables keep their generic names (`places` = courses, `place_logs` = played/want, `visit_times` = tee-time reminders); new tables use golf names (`holes`, `course_*`). Never rename an applied table.
+- Demo the definition-of-done to Gavin at each milestone boundary before advancing.
 
 ## Workflow with Gavin
 Plain English, explain jargon on first use, give exact runnable commands in ```bash blocks, never ask him to paste secrets into chat (point to .env files instead).

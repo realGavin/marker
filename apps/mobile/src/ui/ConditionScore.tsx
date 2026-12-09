@@ -1,5 +1,6 @@
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
+import { Text } from "./Typography";
 import { colors, radii, spacing, type } from "./theme";
 import type { ConditionScore } from "../lib/data";
 

@@ -1,0 +1,10 @@
+diffusers>=0.36
+transformers
+accelerate
+safetensors
+fastapi
+uvicorn
+pillow
+opencv-python-headless
+numpy
+huggingface_hub

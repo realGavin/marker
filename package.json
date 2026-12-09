@@ -3,9 +3,9 @@
   "private": true,
   "scripts": {
     "typecheck": "pnpm -r --if-present typecheck",
-    "lint:purity": "node scripts/engine-purity-lint.mjs",
     "eval:planner": "node tooling/eval/plan-trip-eval.mjs",
-    "verify": "pnpm typecheck && pnpm lint:purity"
+    "verify": "pnpm typecheck && pnpm test:db",
+    "test:db": "pnpm --filter @marker/db-tests test"
   },
   "packageManager": "pnpm@10.12.1",
   "pnpm": {

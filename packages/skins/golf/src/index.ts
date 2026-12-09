@@ -2,14 +2,19 @@ import { z } from "zod";
 import type { Skin } from "@marker/core";
 import { curatedLists } from "../seeds/curated-lists";
 import { tripTemplates } from "../seeds/trip-templates";
+import { courseDna } from "./dna";
+
+export * from "./dna";
+export * from "./booking";
+export * from "./copy";
 
 /** Golf-specific facts stored in a place row's `attrs` JSONB. All optional: open data is sparse. */
 export const golfAttributes = z.object({
   holes: z.number().int().min(1).max(45).optional(),
   par: z.number().int().min(27).max(80).optional(),
-  // ("links" was cut from every enum in this skin: OSM's golf:links is a
-  // sub-course grouping label, not a links-style indicator, so no row can
-  // honestly carry the signal — see the pinFilters note below.)
+  // ("links" is not a courseType: OSM's golf:links is a sub-course grouping
+  // label, not a links-style indicator. The links STYLE now comes from the
+  // derived `dna.style` below instead.)
   courseType: z.enum(["parkland", "desert", "mountain", "heathland", "resort", "unknown"]).optional(),
   access: z.enum(["public", "private", "semi-private", "municipal", "resort", "unknown"]).optional(),
   designer: z.string().optional(),
@@ -30,6 +35,12 @@ export const golfAttributes = z.object({
   setting: z.array(z.enum(["coastal", "wooded", "open", "desert", "mountain"])).optional(),
   /** Playable window as [startMonth, endMonth], 1-indexed; may wrap (e.g. [10, 5]). */
   seasonMonths: z.tuple([z.number().int().min(1).max(12), z.number().int().min(1).max(12)]).optional(),
+  // --- V2 Course DNA (architecture §4.6, written by `etl dna`) ---
+  /**
+   * Derived character profile. `.catch(undefined)` so a malformed DNA blob
+   * drops only the DNA, never every other fact on the page.
+   */
+  dna: courseDna.optional().catch(undefined),
 });
 
 export type GolfAttributes = z.infer<typeof golfAttributes>;
@@ -49,12 +60,19 @@ const MONTH_NAMES = [
   "Dec",
 ] as const;
 
-const SETTING_LABELS: Record<NonNullable<GolfAttributes["setting"]>[number], string> = {
-  coastal: "Coastal",
+/**
+ * Course-page chips for attrs.setting. These are LOCATION/landscape signals,
+ * not the course's style (that's attrs.dna.style, shown in the DNA card), so
+ * they say what they measure (decision 0005): "coastal" = within 3 km of the
+ * ocean coastline, "desert" = arid Köppen climate zone, "mountain" = 50 m+ of
+ * rise on the property (shown as the Elevation fact, so no chip).
+ */
+const SETTING_LABELS: Record<NonNullable<GolfAttributes["setting"]>[number], string | null> = {
+  coastal: "Near the coast",
   wooded: "Wooded",
   open: "Open",
-  desert: "Desert",
-  mountain: "Mountain",
+  desert: "Desert climate",
+  mountain: null,
 };
 
 /**
@@ -99,36 +117,37 @@ const vocab = {
   tripNotesHint: "Anything else? (walkable, coastal, resort…)",
   appName: "Marker Golf",
   reporterNoun: "golfers",
-    reporterNounSingular: "golfer",
+  reporterNounSingular: "golfer",
 };
 
 export const golfSkin: Skin = {
   nicheId: "golf",
   vocab,
-  // "Machined Light": paper-white surfaces, black controls, hairline borders,
-  // sharp corners, gold as the single signal color, green reserved for
-  // played-state data (pins), never chrome.
+  // "Machined Light", V2 revision (decision 0005): warm paper surfaces, black
+  // controls, gold as the single brand accent, green reserved for played-state
+  // data (pins), never chrome. Softer corners, borders used sparingly, and a
+  // readable sentence-case type scale; letter-spaced caps only for small labels.
   theme: {
     colors: {
       primary: "#141414",
       primaryDark: "#000000",
-      background: "#F5F5F3",
+      background: "#F6F4EF",
       surface: "#FFFFFF",
       textPrimary: "#141414",
       textSecondary: "#85858A",
       accent: "#A8871E",
       accentFill: "#C9A227",
-      hairline: "#DADAD6",
+      hairline: "#E2DED4",
       visitedPin: "#2C5F49",
       defaultPin: "#B9BDB4",
       wantPin: "#C9A227",
     },
-    radii: { card: 4, control: 3, chip: 3, sheet: 8 },
+    radii: { card: 12, control: 10, chip: 16, sheet: 16 },
     typography: {
-      display: { fontSize: 22, fontWeight: "300", letterSpacing: 2, uppercase: true },
-      heading: { fontSize: 14, fontWeight: "500", letterSpacing: 1.2, uppercase: true },
-      label: { fontSize: 10, letterSpacing: 1.5 },
-      numeral: { fontSize: 22, fontWeight: "200" },
+      display: { fontSize: 28, fontWeight: "700", letterSpacing: -0.3, uppercase: false },
+      heading: { fontSize: 20, fontWeight: "600", letterSpacing: -0.1, uppercase: false },
+      label: { fontSize: 11, letterSpacing: 1.2 },
+      numeral: { fontSize: 24, fontWeight: "300" },
     },
   },
   attributeSchema: golfAttributes,
@@ -191,7 +210,7 @@ export const golfSkin: Skin = {
     const parsed = golfAttributes.safeParse(attrs);
     if (!parsed.success) return [];
     const a = parsed.data;
-    const chips = (a.setting ?? []).map((s) => SETTING_LABELS[s]);
+    const chips = (a.setting ?? []).map((s) => SETTING_LABELS[s]).filter((c): c is string => c !== null);
     // > 4 m/s long-term mean = top ~5% of US courses (median is 2.2) — the
     // honest bar for "notably windy". No "Calm" chip: nearly everything would
     // qualify, which tells the user nothing.
@@ -217,16 +236,6 @@ export const golfSkin: Skin = {
       body: "Your played courses become a beautiful card worth showing off.",
     },
   ],
-  // Keys match tags the ETL writes into pins.json: hole counts derived from
-  // mapped hole/green ways, access from explicit tags + name signals.
-  // Access tags are complementary: "private" = explicit tag or Country Club
-  // name (~25%, matching the real-world private share); "public" = everything
-  // without a private signal — the honest proxy, since explicit public tagging
-  // in the source data is ~2.5%.
-  // Terrain/character/length tags come from the Course Intelligence Pack ETL
-  // pass. Coverage is uneven by design (open data is sparse): the architect
-  // prunes any chip whose tag covers under 10% of pins before ship, so a
-  // filter never looks broken by returning almost nothing.
   // What a golfer would actually flag after a round. Keys are stored in the
   // database and must never change; labels are display-only.
   conditionKinds: [
@@ -237,30 +246,60 @@ export const golfSkin: Skin = {
     { key: "cart_paths", label: "Cart paths" },
     { key: "pace", label: "Pace of play" },
     { key: "drainage", label: "Wet / drainage" },
+    // Community aeration report (architecture §4.5): golfers flag punched or
+    // sanded greens the course hasn't posted a notice about.
+    { key: "aeration", label: "Aeration" },
   ],
   pinFilterGroups: [
     { key: "holes", label: "Holes" },
     { key: "access", label: "Access" },
+    { key: "style", label: "Style" },
+    { key: "setting", label: "Setting" },
     { key: "terrain", label: "Terrain" },
     { key: "character", label: "Character" },
     { key: "length", label: "Length" },
+    { key: "difficulty", label: "Difficulty" },
+    { key: "price", label: "Green fees" },
   ],
   pinFilters: [
     { key: "18", label: "18 holes", group: "holes" },
     { key: "9", label: "9 holes", group: "holes" },
     { key: "public", label: "Public", group: "access" },
     { key: "private", label: "Private", group: "access" },
-    // ("Links" was cut: OSM's golf:links is a sub-course grouping label, not a
-    // links-style indicator — inland courses carry it, so it can't ship.)
-    { key: "coastal", label: "Coastal", group: "terrain" },
+    { key: "resort", label: "Resort", group: "access" },
+    { key: "semi-private", label: "Semi-private", group: "access" },
+    // Style (architecture §6.1): from the derived `attrs.dna.style`. "Links"
+    // is back because DNA derives it from the land (open, treeless, sandy
+    // ground near the coast), NOT from OSM's golf:links grouping label, which
+    // is why it was cut in V1. desert/coastal/mountain keep their V1 tag keys
+    // (the ETL now also emits them from DNA), so moving them into this group
+    // changes no data — only how the menu groups them.
+    { key: "parkland", label: "Parkland", group: "style" },
+    { key: "links", label: "Links-style", group: "style" },
+    { key: "desert", label: "Desert", group: "style" },
+    { key: "coastal", label: "Coastal", group: "style" },
+    { key: "mountain", label: "Mountain", group: "style" },
+    // Setting (decision 0005): where the course sits, NOT its style. Separate
+    // keys from the DNA style ones above so "near the coast" never passes for
+    // a coastal-style course. near-coast = within 3 km of the ocean coastline;
+    // arid = Köppen desert/steppe climate.
+    { key: "near-coast", label: "Near the coast", group: "setting" },
+    { key: "arid", label: "Desert climate", group: "setting" },
     { key: "wooded", label: "Wooded", group: "terrain" },
     { key: "open", label: "Open", group: "terrain" },
-    { key: "desert", label: "Desert", group: "terrain" },
-    { key: "mountain", label: "Mountain", group: "terrain" },
+    { key: "hilly", label: "Hilly", group: "terrain" },
     { key: "windy", label: "Windy", group: "character" },
-    { key: "hilly", label: "Hilly", group: "character" },
     { key: "short", label: "Short (<5,800 yds)", group: "length" },
     { key: "long", label: "Long (>6,800 yds)", group: "length" },
+    // Difficulty (§6.1) from the derived `attrs.dna.difficulty`.
+    { key: "easy", label: "Easier", group: "difficulty" },
+    { key: "moderate", label: "Moderate", group: "difficulty" },
+    { key: "hard", label: "Demanding", group: "difficulty" },
+    // Price (§6.1) from the stored `attrs.greenFeeBand` — never an exact price.
+    { key: "price1", label: "$", group: "price" },
+    { key: "price2", label: "$$", group: "price" },
+    { key: "price3", label: "$$$", group: "price" },
+    { key: "price4", label: "$$$$", group: "price" },
   ],
   // Trip-planning preferences. Overlaps pinFilters but is NOT the same list --
   // see the contract note in @marker/core. Two differences, both deliberate:

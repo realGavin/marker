@@ -1,0 +1,21 @@
+{
+  "name": "@marker/viewer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:dev": "node build.mjs --dev",
+    "typecheck": "tsc --noEmit",
+    "fixture": "node fixtures/make-fixture.mjs",
+    "serve": "node serve.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "esbuild": "^0.28.2",
+    "typescript": "~5.7.0"
+  }
+}

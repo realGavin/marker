@@ -1,60 +1,51 @@
 import React from "react";
+import { StyleSheet, View } from "react-native";
 import { Tabs } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { skin } from "../../skin";
-import { colors } from "../../ui/theme";
+import { tripColors } from "../../ui/theme";
+import { EditorialGlass, useTabDockStyle } from "../../ui/EditorialChrome";
+import { useManropeFace } from "../../ui/Typography";
+import { TeePhotoBanner } from "../../ui/TeePhotoBanner";
 
+/** Explore, Trips, and My Golf share the same floating navigation. */
 export default function TabsLayout() {
+  const dock = useTabDockStyle();
+  const labelFace = useManropeFace("600");
+
   return (
-    <Tabs
-      screenOptions={{
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: "#ABABA7",
-        headerStyle: { backgroundColor: colors.background },
-        headerTitleStyle: { color: colors.textPrimary, fontWeight: "400", letterSpacing: 2.5 },
-        headerShadowVisible: false,
-        tabBarStyle: {
-          backgroundColor: colors.background,
-          borderTopWidth: 1,
-          borderTopColor: colors.hairline,
-        },
-      }}
-    >
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: "Map",
-          tabBarIcon: ({ color, size }) => <Ionicons name="map" color={color} size={size} />,
+    <View style={styles.page}>
+      <Tabs
+        safeAreaInsets={{ bottom: 0 }}
+        screenOptions={{
+          headerShown: false,
+          tabBarHideOnKeyboard: true,
+          tabBarActiveTintColor: "#76591F",
+          tabBarInactiveTintColor: tripColors.secondary,
+          tabBarLabelStyle: [styles.label, labelFace && { fontFamily: labelFace, fontWeight: undefined }],
+          tabBarLabelPosition: "below-icon",
+          tabBarStyle: dock,
+          tabBarBackground: () => <EditorialGlass light radius={25} />,
         }}
-      />
-      <Tabs.Screen
-        name="lists"
-        options={{
-          title: "Lists",
-          tabBarIcon: ({ color, size }) => <Ionicons name="list" color={color} size={size} />,
-        }}
-      />
-      <Tabs.Screen
-        name="trips"
-        options={{
+      >
+        <Tabs.Screen name="index" options={{
+          title: "Explore",
+          tabBarIcon: ({ color, size }) => <Ionicons name="compass-outline" color={color} size={size} />,
+        }} />
+        <Tabs.Screen name="trips" options={{
           title: "Trips",
-          tabBarIcon: ({ color, size }) => <Ionicons name="airplane" color={color} size={size} />,
-        }}
-      />
-      <Tabs.Screen
-        name="log"
-        options={{
-          title: skin.vocab.myPlaces,
-          tabBarIcon: ({ color, size }) => <Ionicons name="bookmark" color={color} size={size} />,
-        }}
-      />
-      <Tabs.Screen
-        name="profile"
-        options={{
-          title: "Profile",
-          tabBarIcon: ({ color, size }) => <Ionicons name="person" color={color} size={size} />,
-        }}
-      />
-    </Tabs>
+          tabBarIcon: ({ color, size }) => <Ionicons name="trail-sign-outline" color={color} size={size} />,
+        }} />
+        <Tabs.Screen name="my-golf" options={{
+          title: "My Golf",
+          tabBarIcon: ({ color, size }) => <Ionicons name="golf-outline" color={color} size={size} />,
+        }} />
+      </Tabs>
+      <TeePhotoBanner />
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: tripColors.background },
+  label: { fontSize: 11, fontWeight: "600" },
+});

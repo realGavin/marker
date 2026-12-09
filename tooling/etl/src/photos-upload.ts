@@ -3,15 +3,15 @@ import { S3Client, PutObjectCommand, ListObjectsV2Command } from "@aws-sdk/clien
 import { env, loadDotEnv } from "./env.js";
 
 const OUT = new URL("../data/photos/", import.meta.url).pathname;
-const BUCKET = "marker-tiles";
+export const BUCKET = "marker-tiles";
 // Cloudflare account id is not a secret (it's in every dashboard URL).
-const ENDPOINT = "https://e28dc8077789e1afed9a0fe016f676e5.r2.cloudflarestorage.com";
+export const ENDPOINT = "https://e28dc8077789e1afed9a0fe016f676e5.r2.cloudflarestorage.com";
 const CONCURRENCY = 12;
 
-/** Push data/photos/*.jpg to R2 under photos/<slug>.jpg. Resumable. */
-export async function photosUpload(): Promise<void> {
+/** S3 client for the R2 bucket (shared with load-v2's scene/view uploads). */
+export async function r2Client(): Promise<S3Client> {
   await loadDotEnv();
-  const s3 = new S3Client({
+  return new S3Client({
     region: "auto",
     endpoint: ENDPOINT,
     credentials: {
@@ -19,6 +19,11 @@ export async function photosUpload(): Promise<void> {
       secretAccessKey: env("R2_SECRET_ACCESS_KEY"),
     },
   });
+}
+
+/** Push data/photos/*.jpg to R2 under photos/<slug>.jpg. Resumable. */
+export async function photosUpload(): Promise<void> {
+  const s3 = await r2Client();
 
   const have = new Set<string>();
   let token: string | undefined;

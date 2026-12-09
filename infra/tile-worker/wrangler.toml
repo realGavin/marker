@@ -2,9 +2,26 @@ name = "marker-tiles"
 main = "src/index.ts"
 compatibility_date = "2026-07-01"
 
+# The built viewer (packages/viewer/dist/index.html) is imported as a text module and bundled
+# into the worker. Build it before deploying: `pnpm --filter @marker/viewer build`
+# (the package's `deploy` script does this).
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
+
 [[r2_buckets]]
 binding = "BUCKET"
 bucket_name = "marker-tiles"
+
+# Public values only (no secrets here). Fill in per environment.
+[vars]
+# Supabase edge function that counts anonymous embed views, e.g.
+# https://<project>.supabase.co/functions/v1/track-embed
+TRACK_EMBED_URL = ""
+# Public project URL + anon key for the /manage course dashboard.
+SUPABASE_URL = ""
+SUPABASE_ANON_KEY = ""
 
 [observability]
 enabled = true

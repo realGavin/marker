@@ -1,11 +1,11 @@
 import React, { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import Svg, { Circle } from "react-native-svg";
+import Svg, { Circle, Path } from "react-native-svg";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { skin } from "../skin";
 import { pins } from "../lib/pins";
 import type { MyLog } from "../lib/data";
-import { colors, spacing } from "./theme";
+import { colors, spacing, radii } from "./theme";
 
 /**
  * The shareable "my map" card. The dot-field background is every place in the
@@ -26,6 +26,12 @@ const project = (lat: number, lng: number) => ({
 const inBounds = (lat: number, lng: number) =>
   lat >= B.south && lat <= B.north && lng >= B.west && lng <= B.east;
 
+// One SVG path keeps the real directory dot field inexpensive on the collection home.
+const directoryDots = pins.filter((p, i) => i % 3 === 0 && inBounds(p.lat, p.lng)).map(p => {
+  const { x, y } = project(p.lat, p.lng);
+  return `M${x.toFixed(2)},${y.toFixed(2)}h0.02`;
+}).join("");
+
 const shownRating = (r: number) => (r / 2).toFixed(r % 2 ? 1 : 0);
 
 export function ShareCard({
@@ -33,6 +39,8 @@ export function ShareCard({
   handle,
   badge,
   showWantTo = true,
+  compact = false,
+  guestPreview = false,
 }: {
   logs: MyLog[];
   handle: string | null;
@@ -48,17 +56,12 @@ export function ShareCard({
    * the explicit gate.
    */
   showWantTo?: boolean;
+  compact?: boolean;
+  guestPreview?: boolean;
 }) {
   const visited = logs.filter((l) => l.status === "visited");
   const visitedSlugs = useMemo(() => new Set(visited.map((l) => l.place.slug)), [logs]);
 
-  const backgroundDots = useMemo(
-    () =>
-      pins
-        .filter((_, i) => i % 3 === 0)
-        .filter((p) => inBounds(p.lat, p.lng) && !visitedSlugs.has(p.slug)),
-    [visitedSlugs],
-  );
   const visitedDots = useMemo(
     () => pins.filter((p) => visitedSlugs.has(p.slug) && inBounds(p.lat, p.lng)),
     [visitedSlugs],
@@ -84,11 +87,9 @@ export function ShareCard({
         </View>
       </View>
 
-      <Svg width={CARD_W} height={MAP_H}>
-        {backgroundDots.map((p) => {
-          const { x, y } = project(p.lat, p.lng);
-          return <Circle key={p.slug} cx={x} cy={y} r={0.7} fill="#5A5A5E" opacity={0.8} />;
-        })}
+      <Svg width="100%" height={compact ? 126 : MAP_H} viewBox={`0 0 ${CARD_W} ${MAP_H}`}
+        accessible accessibilityLabel={guestPreview ? "Contiguous US course map" : `Contiguous US map showing ${visitedDots.length} played course locations`}>
+        <Path d={directoryDots} stroke="#777875" strokeWidth={1.4} strokeLinecap="round" opacity={0.8} />
         {visitedDots.map((p) => {
           const { x, y } = project(p.lat, p.lng);
           return (
@@ -101,17 +102,17 @@ export function ShareCard({
       </Svg>
 
       <View style={styles.statsRow}>
-        <Stat value={visited.length} label={skin.vocab.visited.toLowerCase()} />
-        <Stat value={states.size} label={states.size === 1 ? "state" : "states"} />
+        <Stat value={guestPreview ? null : visited.length} label={skin.vocab.visited.toLowerCase()} />
+        <Stat value={guestPreview ? null : states.size} label={states.size === 1 ? "state" : "states"} />
         {showWantTo ? (
           <Stat
-            value={logs.filter((l) => l.status === "want").length}
+            value={guestPreview ? null : logs.filter((l) => l.status === "want").length}
             label={skin.vocab.wantTo.toLowerCase()}
           />
         ) : null}
       </View>
 
-      {topRated.length > 0 && (
+      {!compact && topRated.length > 0 && (
         <View style={styles.topRated}>
           {topRated.map((l) => (
             <View key={l.place_id} style={styles.topRow}>
@@ -128,10 +129,11 @@ export function ShareCard({
   );
 }
 
-function Stat({ value, label }: { value: number; label: string }) {
+function Stat({ value, label }: { value: number | null; label: string }) {
   return (
-    <View style={{ alignItems: "center" }}>
-      <Text style={styles.statValue}>{value}</Text>
+    <View style={{ alignItems: "center" }} accessible={value === null ? true : undefined}
+      accessibilityLabel={value === null ? label : undefined}>
+      <Text style={styles.statValue}>{value ?? "—"}</Text>
       <Text style={styles.statLabel}>{label}</Text>
     </View>
   );
@@ -139,9 +141,10 @@ function Stat({ value, label }: { value: number; label: string }) {
 
 const styles = StyleSheet.create({
   card: {
-    width: CARD_W + spacing.lg * 2,
+    width: "100%",
+    maxWidth: 520,
     backgroundColor: "#141414",
-    borderRadius: 4,
+    borderRadius: radii.card,
     padding: spacing.lg,
     alignSelf: "center",
   },
@@ -149,6 +152,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "baseline",
+    flexWrap: "wrap",
+    gap: spacing.xs,
     marginBottom: spacing.sm,
   },
   wordmark: { color: "#FFFFFF", fontSize: 15, fontWeight: "300", letterSpacing: 5 },
@@ -169,7 +174,7 @@ const styles = StyleSheet.create({
     borderTopColor: "#333336",
   },
   statValue: { color: "#FFFFFF", fontSize: 26, fontWeight: "200" },
-  statLabel: { color: "#98989D", fontSize: 9, marginTop: 3, letterSpacing: 1.5, textTransform: "uppercase" },
+  statLabel: { color: "#98989D", fontSize: 11, marginTop: 3, letterSpacing: 1.5, textTransform: "uppercase" },
   topRated: { marginTop: spacing.md, gap: 4 },
   topRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   topName: { color: "#C9C9CD", fontSize: 13, flex: 1 },

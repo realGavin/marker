@@ -1,64 +1,59 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
+  Linking,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { Text } from "../../ui/Typography";
+import {
+  useIsFocused,
+  useLocalSearchParams,
+  useRouter,
+} from "expo-router";
+import { Image as PhotoImage } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import DateTimePicker from "@react-native-community/datetimepicker";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Haptics from "expo-haptics";
 import type { TripTemplate } from "@marker/core";
 import { skin } from "../../skin";
-import { colors, radii, spacing, type } from "../../ui/theme";
-import { searchPins } from "../../lib/pins";
-import { dayDate, localDateString, nextMonthStart } from "../../lib/dates";
-import { useAuth } from "../../providers/auth";
+import { colors, radii, spacing, tripColors, type } from "../../ui/theme";
+import { localDateString, tripDateRange } from "../../lib/dates";
+import { useAuth, useRequireSignIn } from "../../providers/auth";
+import { SignInPrompt } from "../../ui/SignInPrompt";
+import { editorialArtwork } from "../../ui/EditorialArtwork";
+import { EditorialTripPhoto, editorialTripCovers, tripCoverImageNotes } from "../../ui/EditorialTripPhoto";
+import { PhotoCredits } from "../../ui/PhotoCredits";
 import {
-  fetchPlaceBySlug,
-  friendErrorMessage,
   useAdoptTrip,
   useBlockUser,
   useCreateTrip,
-  useDeleteTrip,
-  useInviteFriendToTrip,
   useJoinTrip,
   useJoinVisitTime,
   useMyLogs,
-  usePlanTrip,
   usePublishedTrips,
-  usePublishTrip,
   useReportContent,
   useTemplatePlaces,
   useTripPlans,
-  useUnpublishTrip,
   useUnvoteTrip,
-  useUpdateTrip,
-  useUpsertLog,
   useVisitTimes,
   useVoteTrip,
   visitErrorMessage,
-  type Friend,
-  type PlanTripDecline,
   type PublishedTrip,
-  type TripBrief,
-  type TripItinerary,
   type TripPlan,
 } from "../../lib/data";
-import { reconcileReminders } from "../../lib/reminders";
-import { FriendPickerSheet } from "../../ui/FriendPickerSheet";
 import { PostVisitSheet } from "../../ui/PostVisitSheet";
-import { TripConversation } from "../../ui/TripConversation";
-import { TripPlannerForm } from "../../ui/TripPlannerForm";
+import { showTripMenu } from "../../ui/TripCourses";
+import { CourseThumbnail, TripPhoto } from "../../ui/TripPhoto";
+import { tripPins } from "../../ui/TripMap";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { EditorialGlass, EditorialHeader, EditorialHero, EditorialStatusBar, editorCharcoal, useEditorialScrollChrome, useTabContentPadding } from "../../ui/EditorialChrome";
+
+import { TripPlanningSheet } from "../../ui/TripPlanningSheet";
 import { VisitTimeRow } from "../../ui/VisitTimeRow";
 
-const COMMUNITY_TERMS_KEY = "marker.communityTermsAcceptedAt";
 const POST_VISIT_PROMPTED_KEY = "marker.postVisitPrompted";
 
 /** Visit-time ids the user has already been prompted about (once-only, see persistPromptedIds). */
@@ -81,7 +76,12 @@ let promptedWriteChain: Promise<void> = Promise.resolve();
 function persistPromptedIds(ids: Set<string>): Promise<void> {
   promptedWriteChain = promptedWriteChain
     .catch(() => {})
-    .then(() => AsyncStorage.setItem(POST_VISIT_PROMPTED_KEY, JSON.stringify(Array.from(ids))))
+    .then(() =>
+      AsyncStorage.setItem(
+        POST_VISIT_PROMPTED_KEY,
+        JSON.stringify(Array.from(ids)),
+      ),
+    )
     .catch(() => {
       /* best-effort; worst case is one re-prompt, not a crash */
     });
@@ -93,45 +93,47 @@ function persistPromptedIds(ids: Set<string>): Promise<void> {
 const PAST_PROMPT_MIN_AGE_MS = 2 * 3600_000;
 const PAST_PROMPT_MAX_AGE_MS = 48 * 3600_000;
 
-/** Shown once before a user's first publish; agreement is then persisted. */
-async function ensureCommunityTermsAccepted(): Promise<boolean> {
-  const accepted = await AsyncStorage.getItem(COMMUNITY_TERMS_KEY);
-  if (accepted) return true;
-  return new Promise((resolve) => {
-    Alert.alert(
-      "Community guidelines",
-      "Publishing shares a trip with everyone. Keep it useful and respectful — no objectionable content. Reports are reviewed within 24 hours, and accounts that abuse the community are removed.",
-      [
-        { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
-        {
-          text: "I agree",
-          onPress: async () => {
-            await AsyncStorage.setItem(COMMUNITY_TERMS_KEY, new Date().toISOString());
-            resolve(true);
-          },
-        },
-      ],
-    );
-  });
-}
-
 export default function TripsScreen() {
   const router = useRouter();
+  const { session, loading: authLoading } = useAuth();
+  const requireSignIn = useRequireSignIn();
   const scrollRef = useRef<ScrollView>(null);
-  const { data: savedPlans } = useTripPlans();
-  const planTrip = usePlanTrip();
+  const bottomPadding = useTabContentPadding();
+  const { top } = useSafeAreaInsets();
+  const { onCanvas, onHeroLayout, onScroll } = useEditorialScrollChrome();
+  const focused = useIsFocused();
+  const { template, ideas } = useLocalSearchParams<{
+    template?: string;
+    ideas?: string;
+  }>();
+  const target = template || (ideas ? "ideas" : null);
+  const { data: savedPlans, isPending, isError, refetch } = useTripPlans();
+  const ideaLayoutReady = !authLoading && (!session || !isPending);
+  const positions = useRef<Record<string, number>>({});
+  const [focusTemplate, setFocusTemplate] = useState<{ slug: string }>();
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [planningOpen, setPlanningOpen] = useState(false);
+  const scrollToIdea = (key: string) => {
+    const y = positions.current[key];
+    if (!ideaLayoutReady || y === undefined || !scrollRef.current) return;
+    setFocusTemplate(template ? { slug: template } : undefined);
+    scrollRef.current.scrollTo({
+      y: Math.max(0, y - top - spacing.sm),
+      animated: true,
+    });
+    router.setParams({ template: undefined, ideas: undefined });
+  };
+  useEffect(() => {
+    if (!focused || !target || !ideaLayoutReady) return;
+    const frame = requestAnimationFrame(() => scrollToIdea(target));
+    return () => cancelAnimationFrame(frame);
+  }, [focused, target, ideaLayoutReady]);
   const joinTrip = useJoinTrip();
   const { data: visitTimes } = useVisitTimes();
   const joinVisitTime = useJoinVisitTime();
-  const upcoming = (visitTimes ?? []).filter((v) => new Date(v.at).getTime() > Date.now());
-
-  // cancelLegacyReminders now runs once at app start in the root Gate
-  // component (apps/mobile/src/app/_layout.tsx) rather than here, since Expo
-  // Router tabs are lazy and a tester who never opens Trips would otherwise
-  // keep legacy alarms queued forever.
-  useEffect(() => {
-    if (visitTimes) reconcileReminders(visitTimes).catch(() => {});
-  }, [visitTimes]);
+  const upcoming = (visitTimes ?? []).filter(
+    (v) => new Date(v.at).getTime() > Date.now(),
+  );
 
   // Gentle "how did it go?" rail: visit times that already happened, whose
   // place has no rating yet, and that haven't been prompted (or dismissed)
@@ -151,7 +153,11 @@ export default function TripsScreen() {
       setPromptedIds(ids);
     });
   }, []);
-  const [postVisitTarget, setPostVisitTarget] = useState<{ id: string; placeId: string } | null>(null);
+  const [postVisitTarget, setPostVisitTarget] = useState<{
+    id: string;
+    placeId: string;
+    courseName: string;
+  } | null>(null);
 
   // Once both the prompted-ids set and visit times are loaded, drop any
   // prompted id whose visit has aged out of the prompt window — it can
@@ -182,21 +188,25 @@ export default function TripsScreen() {
     // `changed` is false on those re-checks, so it's a no-op past the first.
   }, [visitTimes, promptedIds]);
 
-  const ratedPlaceIds = new Set((myLogs ?? []).filter((l) => l.rating != null).map((l) => l.place_id));
-  const pastPrompts = promptedIds && myLogs !== undefined
-    ? (visitTimes ?? []).filter((v) => {
-        // Only the visit's owner actually went — someone who merely joined a
-        // friend's visit and never showed up shouldn't be nudged into rating
-        // a place they didn't play, which would write a real number into
-        // its public average.
-        if (!v.is_owner) return false;
-        const age = Date.now() - new Date(v.at).getTime();
-        if (age < PAST_PROMPT_MIN_AGE_MS || age > PAST_PROMPT_MAX_AGE_MS) return false;
-        if (ratedPlaceIds.has(v.place_id)) return false;
-        if (promptedIds.has(v.id)) return false;
-        return true;
-      })
-    : [];
+  const ratedPlaceIds = new Set(
+    (myLogs ?? []).filter((l) => l.rating != null).map((l) => l.place_id),
+  );
+  const pastPrompts =
+    promptedIds && myLogs !== undefined
+      ? (visitTimes ?? []).filter((v) => {
+          // Only the visit's owner actually went — someone who merely joined a
+          // friend's visit and never showed up shouldn't be nudged into rating
+          // a place they didn't play, which would write a real number into
+          // its public average.
+          if (!v.is_owner) return false;
+          const age = Date.now() - new Date(v.at).getTime();
+          if (age < PAST_PROMPT_MIN_AGE_MS || age > PAST_PROMPT_MAX_AGE_MS)
+            return false;
+          if (ratedPlaceIds.has(v.place_id)) return false;
+          if (promptedIds.has(v.id)) return false;
+          return true;
+        })
+      : [];
 
   const dismissPrompt = (id: string) => {
     const next = new Set(promptedIdsRef.current ?? promptedIds ?? []);
@@ -211,393 +221,327 @@ export default function TripsScreen() {
     setPostVisitTarget(null);
   };
 
-  const [result, setResult] = useState<TripItinerary | null>(null);
-  const [resultTitle, setResultTitle] = useState<string | undefined>(undefined);
-  const [tripId, setTripId] = useState<string | null>(null);
-  const [refinementsRemaining, setRefinementsRemaining] = useState<number | null>(null);
-  const [revisionCount, setRevisionCount] = useState(0);
-  const [unmet, setUnmet] = useState<string | undefined>(undefined);
-  const [errorText, setErrorText] = useState<string | null>(null);
-  // A decline is a complete, honest answer, not a failure (see generate()) —
-  // kept apart from errorText/result so it never renders in the error style
-  // and never mounts TripConversation (id is null: nothing was saved).
-  // region/days ride along so "try this window" can resubmit the same trip.
-  const [decline, setDecline] = useState<{ info: PlanTripDecline; region: string; days: number } | null>(null);
-  // Bumping the nonce forces TripPlannerForm to remount with fresh initial
-  // values — the simplest way to re-seed an uncontrolled form from "Tune it"
-  // or from a decline's "try this window" affordance.
-  const [prefill, setPrefill] = useState<{
-    region: string;
-    days: number;
-    startDate: string | null;
-    endDate: string | null;
-    nonce: number;
-  }>({
-    region: "",
-    days: 3,
-    startDate: null,
-    endDate: null,
-    nonce: 0,
-  });
-
-  const generate = async (brief: TripBrief) => {
-    setErrorText(null);
-    setDecline(null);
-    setResult(null);
-    setTripId(null);
-    setRefinementsRemaining(null);
-    setRevisionCount(0);
-    setUnmet(undefined);
-    try {
-      const res = await planTrip.mutateAsync(brief);
-      if (res.mode === "declined") {
-        // STATUS 200, DELIBERATELY (see plan-trip): the request was fine,
-        // the season is shut. `id` is null on purpose — no row was saved,
-        // so there is nothing to refine and TripConversation must not
-        // mount. Render the decline's own message; never the itinerary
-        // (its days are always empty here) and never the error style.
-        if (res.decline) setDecline({ info: res.decline, region: brief.region, days: brief.days });
-        else setErrorText("Something went wrong building your trip. Try again.");
-        return;
-      }
-      setResult(res.itinerary);
-      setTripId(res.id);
-      setRefinementsRemaining(res.refinementsRemaining);
-      setRevisionCount(res.revisionCount);
-      setUnmet(res.unmet || undefined);
-      setResultTitle(brief.region.trim() || undefined);
-    } catch (e) {
-      const code = (e as Error).message;
-      if (code === "upgrade_required") {
-        router.push("/paywall");
-      } else if (code === "monthly_limit") {
-        setErrorText("You've used this month's plans. Resets on the 1st.");
-      } else if (code === "region_not_found" || code === "no_places_in_region") {
-        setErrorText(`We couldn't find that area — try a city or state name.`);
-      } else if (code === "save_failed") {
-        // The itinerary generated but never got a saved row — result/tripId
-        // are only ever set in the try block above, so nothing renders here.
-        // Surface it as a plain retry rather than the generic message: this
-        // one cost a model call and produced nothing to show for it.
-        setErrorText("We built a plan but couldn't save it. Try again.");
-      } else if (code === "quota_unavailable") {
-        setErrorText("Couldn't check your plan allowance. Try again in a moment.");
-      } else {
-        setErrorText("Something went wrong building your trip. Try again.");
-      }
+  const upcomingTrips: TripPlan[] = [];
+  const drafts: TripPlan[] = [];
+  const history: TripPlan[] = [];
+  const today = localDateString(new Date());
+  for (const plan of savedPlans ?? []) {
+    if (plan.completed) history.push(plan);
+    else if (
+      !plan.start_date ||
+      !plan.itinerary.days.some((day) => day.places.length)
+    )
+      drafts.push(plan);
+    else {
+      const end = new Date(plan.start_date + "T12:00:00");
+      end.setDate(end.getDate() + Math.max(0, plan.itinerary.days.length - 1));
+      (localDateString(end) >= today ? upcomingTrips : history).push(plan);
     }
+  }
+  upcomingTrips.sort((a, b) =>
+    (a.start_date ?? "").localeCompare(b.start_date ?? ""),
+  );
+  history.sort((a, b) =>
+    (b.start_date ?? b.created_at).localeCompare(a.start_date ?? a.created_at),
+  );
+  const joinTripByCode = () => {
+    if (!requireSignIn("Sign in to join a friend’s trip.")) return;
+    Alert.prompt(
+      "Join a trip",
+      "Enter the invite code your friend shared",
+      async (code) => {
+        if (!code?.trim()) return;
+        try {
+          const known = savedPlans?.find(
+            (trip) => trip.invite_code === code.trim().toUpperCase(),
+          );
+          const id = known?.id ?? (await joinTrip.mutateAsync(code.trim()));
+          Haptics.notificationAsync(
+            Haptics.NotificationFeedbackType.Success,
+          ).catch(() => {});
+          router.push({ pathname: "/trip/[id]", params: { id } });
+        } catch (error) {
+          const message = (error as Error).message;
+          Alert.alert(
+            "Couldn’t join",
+            message.includes("too_many_attempts")
+              ? "Too many tries. Wait a while and try again."
+              : message.includes("invalid_code")
+                ? "That code doesn’t match a trip. Check it with your friend."
+                : "Check your connection and try again.",
+          );
+        }
+      },
+    );
+  };
+  const joinReminder = () => {
+    if (!requireSignIn("Sign in to join a tee-time reminder.")) return;
+    Alert.prompt(
+      "Join a tee-time reminder",
+      "Enter the invite code",
+      async (code) => {
+        if (!code?.trim()) return;
+        try {
+          await joinVisitTime.mutateAsync(code.trim());
+          scrollRef.current?.scrollTo({ y: 0, animated: true });
+          Alert.alert("You’re in", "The reminder is under upcoming tee times.");
+        } catch (error) {
+          Alert.alert(
+            "Couldn’t join",
+            visitErrorMessage((error as Error).message, "join"),
+          );
+        }
+      },
+    );
   };
 
-  // The decline's one actionable piece: re-seed the form with the same
-  // region/days and a start date inside the measured playable window, then
-  // let the traveler review and regenerate themselves (this does not
-  // resubmit on its own — same "set fields, don't auto-fire" pattern as
-  // "Tune it" below).
-  const tryPlayableWindow = () => {
-    const window = decline?.info.playableWindow;
-    if (!decline || !window) return;
-    setDecline(null);
-    setPrefill((p) => ({
-      region: decline.region,
-      days: decline.days,
-      startDate: nextMonthStart(window.startMonth),
-      endDate: null,
-      nonce: p.nonce + 1,
-    }));
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  const placeIdea = (key: string, y: number) => {
+    positions.current[key] = y;
+    if (focused && target === key) scrollToIdea(key);
   };
+  const tripSummary = (plan: TripPlan, showStatus = false) => {
+    const stops = plan.itinerary.days.flatMap((day) => day.places);
+    const title = plan.title || plan.request?.region || "Golf trip";
+    const dateLabel = tripDateRange(
+      plan.start_date,
+      plan.itinerary.days.length,
+      showStatus || plan.start_date?.slice(0, 4) !== today.slice(0, 4),
+    );
+    const meta = [
+      dateLabel,
+      stops.length
+        ? `${stops.length} ${stops.length === 1 ? "round" : "rounds"}`
+        : "",
+      showStatus && plan.completed ? "Completed" : "",
+      plan.user_id !== session?.user.id ? "Shared" : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return { title, meta, stops };
+  };
+
+  const openTrip = (plan: TripPlan) => {
+    router.push({ pathname: "/trip/[id]", params: { id: plan.id } });
+  };
+  const tripRow = (plan: TripPlan, showStatus = false) => {
+    const { stops, title, meta } = tripSummary(plan, showStatus);
+    return (
+      <Pressable
+        key={plan.id}
+        accessibilityRole="button"
+        accessibilityLabel={`${title}, ${meta}`}
+        style={styles.savedRow}
+        onPress={() => openTrip(plan)}
+      >
+        <View style={styles.thumbnail}>
+          {stops[0] ? (
+            <TripPhoto slug={stops[0].slug} height={60} cover placeholder />
+          ) : (
+            <Ionicons
+              name="flag-outline"
+              size={22}
+              color={tripColors.secondary}
+            />
+          )}
+        </View>
+        <View style={styles.rowText}>
+          <Text style={styles.rowTitle}>{title}</Text>
+          <Text style={styles.meta}>{meta}</Text>
+        </View>
+        <Ionicons
+          name="chevron-forward"
+          size={17}
+          color={tripColors.secondary}
+        />
+      </Pressable>
+    );
+  };
+  const nextTrip = upcomingTrips[0];
+  const featured = nextTrip ? tripSummary(nextTrip) : undefined;
+  const showIdeasAfterHero = session && !isPending && !isError && !savedPlans?.length && !upcoming.length;
+  const showOptions = () => showTripMenu("Trips", [
+    { label: "Join a trip", action: joinTripByCode },
+    { label: "Join a tee-time reminder", action: joinReminder },
+  ]);
 
   return (
-    <>
+    <SafeAreaView style={styles.page} edges={[]}>
       <ScrollView
         ref={scrollRef}
         style={styles.container}
-        contentContainerStyle={{ padding: spacing.md, paddingBottom: spacing.xl * 2 }}
+        contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]}
         keyboardShouldPersistTaps="handled"
+        contentInsetAdjustmentBehavior="never" onScroll={onScroll}
+        scrollEventThrottle={32}
       >
-        <Text style={type.title}>{skin.vocab.planTrip}</Text>
-        <Text style={[type.caption, { marginTop: spacing.xs, marginBottom: spacing.md }]}>
-          Real {skin.vocab.places} from our directory — never invented.
-        </Text>
+        <EditorialHero
+          onLayout={onHeroLayout}
+          media={<PhotoImage source={editorialArtwork.memories} style={styles.heroPhoto} contentFit="cover"
+            contentPosition={{ top: "34%" }} accessible={false} />}
+          style={[styles.hero, { minHeight: top + (featured ? 305 : 210) }]}
+        >
+          <EditorialHeader title="Trips" actions={
+            <Pressable accessibilityRole="button" accessibilityLabel="Trip options" style={styles.more} onPress={showOptions}>
+              <Ionicons name="ellipsis-horizontal" size={20} color="#FFFFFF" />
+            </Pressable>
+          } />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Plan a trip"
+            style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
+            onPress={() => setPlanningOpen(true)}
+          >
+            <EditorialGlass radius={15} />
+            <Ionicons name="add" size={22} color="#FFF" />
+            <Text style={styles.generateText}>Plan a trip</Text>
+          </Pressable>
+          {nextTrip && featured && (
+            <Pressable accessibilityRole="button"
+              accessibilityLabel={`${featured.title}, ${featured.meta}`}
+              style={styles.featuredTrip} onPress={() => openTrip(nextTrip)}>
+              <Text style={styles.featuredTitle}>{featured.title}</Text>
+              <Text style={styles.featuredMeta}>{featured.meta}</Text>
+            </Pressable>
+          )}
+        </EditorialHero>
 
-        {upcoming.length > 0 && (
-          <View style={[styles.templateCard, { marginBottom: spacing.md }]}>
-            <Text style={type.heading}>Upcoming {skin.vocab.visitTimes.toLowerCase()}</Text>
+        {!!upcoming.length && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Upcoming tee times</Text>
             {upcoming.map((v) => (
-              <VisitTimeRow key={v.id} visit={v} onPressPlace={() => router.push(`/place/${v.place_slug}`)} />
+              <VisitTimeRow
+                key={v.id}
+                visit={v}
+                onPressPlace={() => router.push(`/place/${v.place_slug}`)}
+              />
             ))}
           </View>
         )}
-
-        {pastPrompts.length > 0 && (
-          <View style={[styles.templateCard, { marginBottom: spacing.md }]}>
-            <Text style={type.heading}>How did it go?</Text>
+        {!!pastPrompts.length && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>How did it go?</Text>
             {pastPrompts.map((v) => (
               <View key={v.id} style={styles.placeRow}>
-                <Ionicons name="star-outline" size={15} color={colors.accent} />
                 <Pressable
-                  style={{ flex: 1 }}
-                  onPress={() => setPostVisitTarget({ id: v.id, placeId: v.place_id })}
+                  style={styles.rowText}
+                  onPress={() =>
+                    setPostVisitTarget({ id: v.id, placeId: v.place_id, courseName: v.place_name })
+                  }
                 >
-                  <Text style={type.body} numberOfLines={1}>{v.place_name}</Text>
-                  <Text style={type.caption}>
-                    {new Date(v.at).toLocaleString([], {
-                      weekday: "short",
-                      month: "short",
-                      day: "numeric",
-                      hour: "numeric",
-                      minute: "2-digit",
-                    })}
+                  <Text style={styles.rowTitle}>{v.place_name}</Text>
+                  <Text style={styles.meta}>
+                    {new Date(v.at).toLocaleDateString()}
                   </Text>
                 </Pressable>
-                <Pressable hitSlop={8} onPress={() => dismissPrompt(v.id)}>
-                  <Ionicons name="close-circle-outline" size={18} color={colors.textSecondary} />
+                <Pressable
+                  style={styles.more}
+                  accessibilityLabel={`Dismiss reminder for ${v.place_name}`}
+                  onPress={() => dismissPrompt(v.id)}
+                >
+                  <Ionicons
+                    name="close"
+                    size={18}
+                    color={tripColors.secondary}
+                  />
                 </Pressable>
               </View>
             ))}
           </View>
         )}
-
-        <TripPlannerForm
-          key={prefill.nonce}
-          initialRegion={prefill.region}
-          initialDays={prefill.days}
-          initialStartDate={prefill.startDate}
-          initialEndDate={prefill.endDate}
-          pending={planTrip.isPending}
-          errorText={errorText}
-          onSubmit={generate}
-        />
-
-        {decline && <DeclineCard decline={decline.info} onTryWindow={tryPlayableWindow} />}
-
-        {result && (
-          <>
-            <Itinerary itinerary={result} title={resultTitle} />
-            {tripId && (
-              <TripConversation
-                tripId={tripId}
-                itinerary={result}
-                initialRefinementsRemaining={refinementsRemaining}
-                initialRevisionCount={revisionCount}
-                initialUnmet={unmet}
-                onApply={setResult}
-              />
-            )}
-          </>
-        )}
-
-        <CommunityTripsSection />
-
-        <Text style={[type.heading, { marginTop: spacing.xl }]}>Trip ideas</Text>
-        <Text style={[type.caption, { marginBottom: spacing.sm }]}>
-          Editor-built trips, free for everyone.
-        </Text>
-        {skin.tripTemplates.map((t) => (
-          <TemplateCard
-            key={t.slug}
-            template={t}
-            onTune={(tuneRegion, tuneDays) =>
-              setPrefill((p) => ({ region: tuneRegion, days: tuneDays, startDate: null, endDate: null, nonce: p.nonce + 1 }))
-            }
+        {!session ? (
+          <SignInPrompt
+            icon="flag-outline"
+            title="Your trips"
+            body="Sign in to save and revisit your golf trips."
           />
-        ))}
-
-        <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: spacing.xl, marginBottom: spacing.sm }}>
-          <Text style={[type.heading, { flex: 1 }]}>Your trips</Text>
+        ) : isError && !savedPlans ? (
           <Pressable
-            style={styles.joinButton}
-            onPress={() =>
-              Alert.prompt(
-                `Join a ${skin.vocab.visitTime.toLowerCase()} reminder`,
-                "Enter the invite code",
-                async (code) => {
-                  if (!code?.trim()) return;
-                  try {
-                    await joinVisitTime.mutateAsync(code.trim());
-                    // The joined row lands in the "Upcoming" card at the very
-                    // top of this screen, which for a first-time joiner did
-                    // not exist a moment ago — without this, tapping the
-                    // button appears to do nothing.
-                    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-                    scrollRef.current?.scrollTo({ y: 0, animated: true });
-                    Alert.alert(
-                      "You're in",
-                      `It's now under "Upcoming ${skin.vocab.visitTimes.toLowerCase()}" above. You'll get your own reminder, timed to your own travel time, once you open the app again closer to the day.`,
-                    );
-                  } catch (e) {
-                    Alert.alert("Couldn't join", visitErrorMessage((e as Error).message, "join"));
-                  }
-                },
-              )
-            }
+            accessibilityRole="button"
+            style={styles.libraryRow}
+            onPress={() => refetch()}
           >
-            <Ionicons name="alarm-outline" size={15} color={colors.primary} />
-            <Text style={styles.joinButtonText}>Join a {skin.vocab.visitTime.toLowerCase()} reminder</Text>
+            <Text style={styles.rowTitle}>Couldn’t load trips. Try again.</Text>
           </Pressable>
-          <Pressable
-            style={styles.joinButton}
-            onPress={() =>
-              Alert.prompt("Join a trip", "Enter the 6-letter invite code", async (code) => {
-                if (!code?.trim()) return;
-                try {
-                  await joinTrip.mutateAsync(code.trim());
-                } catch {
-                  Alert.alert("Couldn't join", "Check the code and try again.");
-                }
-              })
-            }
-          >
-            <Ionicons name="enter-outline" size={15} color={colors.primary} />
-            <Text style={styles.joinButtonText}>Join a trip</Text>
-          </Pressable>
-        </View>
-        {(savedPlans ?? []).length === 0 && (
-          <Text style={type.caption}>Trips you build or join appear here.</Text>
+        ) : isPending ? (
+          <Text style={styles.meta}>Loading trips…</Text>
+        ) : null}
+        {upcomingTrips.length > 1 && (
+          <View style={styles.section}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>
+              Upcoming
+            </Text>
+            {upcomingTrips.slice(1).map((plan) => tripRow(plan))}
+          </View>
         )}
-        {(savedPlans ?? []).map((p) => (
-          <TripCard key={p.id} plan={p} />
+        {!!drafts.length && (
+          <View style={styles.section}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>
+              Drafts
+            </Text>
+            {drafts.map((plan) => tripRow(plan))}
+          </View>
+        )}
+        {!!history.length && (
+          <View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Trip history"
+              accessibilityState={{ expanded: historyOpen }}
+              style={styles.libraryRow}
+              onPress={() => setHistoryOpen(!historyOpen)}
+            >
+              <Text style={styles.rowTitle}>Trip history</Text>
+              <Ionicons
+                name={historyOpen ? "chevron-down" : "chevron-forward"}
+                size={17}
+                color={tripColors.secondary}
+              />
+            </Pressable>
+            {historyOpen && history.map((plan) => tripRow(plan, true))}
+          </View>
+        )}
+
+        <View
+          style={[styles.section, showIdeasAfterHero && styles.ideasAfterHero]}
+          onLayout={(event) => placeIdea("ideas", event.nativeEvent.layout.y)}
+        >
+          <Text accessibilityRole="header" style={[styles.sectionTitle, styles.ideasTitle]}>
+            Trip ideas
+          </Text>
+        </View>
+        {skin.tripTemplates.map((idea) => (
+          <View
+            key={idea.slug}
+            onLayout={(event) =>
+              placeIdea(idea.slug, event.nativeEvent.layout.y)
+            }
+          >
+            <TemplateCard
+              template={idea}
+              focusRequest={focusTemplate?.slug === idea.slug ? focusTemplate : undefined}
+              onTune={(region, days) =>
+                router.push({
+                  pathname: "/plan-trip",
+                  params: { region, days: String(days) },
+                })
+              }
+            />
+          </View>
         ))}
+        <PhotoCredits credits={[]} imageNotes={tripCoverImageNotes} />
+        <CommunityTripsSection />
       </ScrollView>
+      <TripPlanningSheet visible={planningOpen} onVisibilityChange={setPlanningOpen} />
+      <EditorialStatusBar onCanvas={onCanvas} />
       {postVisitTarget && (
         <PostVisitSheet
-          visible
           placeId={postVisitTarget.placeId}
-          note={myLogs?.find((l) => l.place_id === postVisitTarget.placeId)?.note ?? null}
+          courseName={postVisitTarget.courseName}
+          logOnSave={!myLogs?.some((log) => log.place_id === postVisitTarget.placeId && log.status === "visited")}
           onClose={closePostVisit}
         />
       )}
-    </>
-  );
-}
-
-/** Day-by-day plain-text version of a plan for the native share sheet. */
-function shareTrip(itinerary: TripItinerary, title?: string) {
-  const lines: string[] = [];
-  lines.push(title ? `${title} — ${skin.vocab.appName}` : skin.vocab.appName);
-  if (itinerary.summary) lines.push(itinerary.summary);
-  for (const d of itinerary.days) {
-    lines.push("", `Day ${d.day}`);
-    for (const p of d.places) {
-      const where = [p.city, p.region].filter(Boolean).join(", ");
-      lines.push(`• ${p.name}${where ? ` (${where})` : ""}`);
-    }
-    if (d.note) lines.push(d.note);
-  }
-  Share.share({ message: lines.join("\n") }).catch(() => {});
-}
-
-/**
- * `mode: "declined"` rendered as what it is: a complete, honest answer, not
- * a failure. Never the red error-caption style used for save_failed/
- * region_not_found — those are things that went wrong; this is the planner
- * telling you the trip isn't possible as asked, plus (when the season data
- * supports it) the one useful next step. `decline.message` stands alone —
- * `unmet` is deliberately not read here, since it can legitimately be empty.
- */
-function DeclineCard({ decline, onTryWindow }: { decline: PlanTripDecline; onTryWindow: () => void }) {
-  return (
-    <View style={styles.resultCard}>
-      <View style={styles.declineHeader}>
-        <Ionicons name="calendar-outline" size={18} color={colors.primary} />
-        <Text style={type.heading}>Not this trip, not those dates</Text>
-      </View>
-      <Text style={[type.body, { marginTop: spacing.xs }]}>{decline.message}</Text>
-      {decline.playableWindow && (
-        <Pressable style={styles.declineCta} onPress={onTryWindow}>
-          <Ionicons name="sparkles-outline" size={16} color="#FFF" />
-          <Text style={styles.declineCtaText}>Try {decline.playableWindow.label}</Text>
-        </Pressable>
-      )}
-    </View>
-  );
-}
-
-function Itinerary({
-  itinerary,
-  title,
-  startDate,
-}: {
-  itinerary: TripItinerary;
-  title?: string;
-  startDate?: string | null;
-}) {
-  const router = useRouter();
-  const { data: logs } = useMyLogs();
-  const upsert = useUpsertLog();
-  const [savedAll, setSavedAll] = useState(false);
-
-  // itinerary stops carry slugs; resolve ids so the unlogged ones can be saved
-  const stopSlugs = itinerary.days.flatMap((d) => d.places.map((p) => p.slug));
-  const { data: stopPlaces } = useTemplatePlaces(stopSlugs);
-  const loggedSlugs = new Set((logs ?? []).map((l) => l.place.slug));
-  const unlogged = (stopPlaces ?? []).filter((p) => !loggedSlugs.has(p.slug));
-
-  const saveAll = async () => {
-    for (const p of unlogged) {
-      await upsert.mutateAsync({ placeId: p.id, status: "want" }).catch(() => {});
-    }
-    setSavedAll(true);
-  };
-
-  return (
-    <View style={styles.resultCard}>
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: spacing.sm }}>
-        <Text style={[type.body, { flex: 1 }]}>{itinerary.summary}</Text>
-        <Pressable onPress={() => shareTrip(itinerary, title)} hitSlop={8}>
-          <Ionicons name="share-outline" size={20} color={colors.primary} />
-        </Pressable>
-      </View>
-      {itinerary.days.map((d) => (
-        <View key={d.day} style={{ marginTop: spacing.md }}>
-          <Text style={[type.caption, { fontWeight: "700", color: colors.primary }]}>
-            DAY {d.day}{dayDate(startDate, d.day) ? ` · ${dayDate(startDate, d.day)}` : ""}
-          </Text>
-          {d.places.map((p) => (
-            <View key={p.id}>
-              <Pressable
-                style={styles.placeRow}
-                onPress={() => router.push(`/place/${p.slug}`)}
-              >
-                <Ionicons name="flag" size={14} color={colors.accent} />
-                <View style={{ flex: 1 }}>
-                  <Text style={type.body} numberOfLines={1}>{p.name}</Text>
-                  <Text style={type.caption}>{[p.city, p.region].filter(Boolean).join(", ")}</Text>
-                  {p.why ? <Text style={[type.caption, { marginTop: 2, fontStyle: "italic" }]}>{p.why}</Text> : null}
-                </View>
-                <Ionicons name="chevron-forward" size={14} color={colors.textSecondary} />
-              </Pressable>
-              {p.nextHopKm != null && (
-                // Straight-line distance, not a driving distance — we hold no
-                // routing data, and a great-circle number can understate the
-                // real road distance by 20-40%+ in hilly terrain. Same rule
-                // that keeps this app from showing a booking link or a
-                // travel-time estimate: don't imply support we don't have.
-                <Text style={[type.caption, { marginLeft: 22, marginBottom: 2 }]}>
-                  ↓ {Math.round(p.nextHopKm)} km apart
-                </Text>
-              )}
-            </View>
-          ))}
-          {d.seasonNote ? <Text style={[type.caption, { marginTop: 4, color: colors.accent }]}>{d.seasonNote}</Text> : null}
-          {d.note ? <Text style={[type.caption, { marginTop: 4 }]}>{d.note}</Text> : null}
-        </View>
-      ))}
-      {(unlogged.length > 0 || savedAll) && (
-        <Pressable
-          style={[styles.saveAll, (savedAll || upsert.isPending) && { opacity: 0.7 }]}
-          disabled={savedAll || upsert.isPending}
-          onPress={saveAll}
-        >
-          <Ionicons name={savedAll ? "checkmark-circle" : "bookmark-outline"} size={16} color="#FFF" />
-          <Text style={styles.saveAllText}>
-            {savedAll
-              ? "Saved — they're on your map now"
-              : `Add all ${unlogged.length} to ${skin.vocab.wantTo.toLowerCase()}`}
-          </Text>
-        </Pressable>
-      )}
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -607,9 +551,8 @@ function CommunityTripsSection() {
   if (!trips || trips.length === 0) return null;
   // already ordered server-side (editor_pick, then votes)
   return (
-    <View style={{ marginTop: spacing.xl }}>
-      <Text style={type.heading}>Community trips</Text>
-      <Text style={[type.caption, { marginBottom: spacing.sm }]}>Published by other members.</Text>
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>Community trips</Text>
       {trips.map((t) => (
         <CommunityTripCard key={t.id} trip={t} />
       ))}
@@ -618,13 +561,17 @@ function CommunityTripsSection() {
 }
 
 function CommunityTripCard({ trip }: { trip: PublishedTrip }) {
+  const router = useRouter();
   const { session } = useAuth();
   const voteTrip = useVoteTrip();
   const unvoteTrip = useUnvoteTrip();
   const adoptTrip = useAdoptTrip();
   const reportContent = useReportContent();
   const blockUser = useBlockUser();
-  const [voted, setVoted] = useState(false);
+  // Start from the server's record, so a second tap never removes a real
+  // earlier vote; roll back if the server refuses (e.g. voting your own trip).
+  const [voted, setVoted] = useState(!!trip.my_vote);
+  useEffect(() => setVoted(!!trip.my_vote), [trip.my_vote]);
   const [adopted, setAdopted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -632,15 +579,16 @@ function CommunityTripCard({ trip }: { trip: PublishedTrip }) {
     Haptics.selectionAsync().catch(() => {});
     const next = !voted;
     setVoted(next);
-    if (next) voteTrip.mutate(trip.id);
-    else unvoteTrip.mutate(trip.id);
+    const rollback = { onError: () => setVoted(!next) };
+    if (next) voteTrip.mutate(trip.id, rollback);
+    else unvoteTrip.mutate(trip.id, rollback);
   };
 
   const adopt = async () => {
     try {
-      await adoptTrip.mutateAsync(trip.id);
+      const id = await adoptTrip.mutateAsync(trip.id);
       setAdopted(true);
-      Alert.alert("Added", "This trip is now yours to edit under Your trips.");
+      router.push({ pathname: "/trip/[id]", params: { id } });
     } catch {
       Alert.alert("Couldn't add", "Please try again.");
     }
@@ -658,7 +606,10 @@ function CommunityTripCard({ trip }: { trip: PublishedTrip }) {
             targetId: trip.id,
             reason: reason?.trim() || "unspecified",
           });
-          Alert.alert("Reported", "Thanks — we review reports within 24 hours.");
+          Alert.alert(
+            "Reported",
+            "Thanks — we review reports within 24 hours.",
+          );
         } catch {
           Alert.alert("Couldn't report", "Please try again.");
         }
@@ -669,18 +620,34 @@ function CommunityTripCard({ trip }: { trip: PublishedTrip }) {
 
   const block = () => {
     setMenuOpen(false);
-    Alert.alert(`Block @${trip.author_handle ?? "this member"}?`, "You won't see their published trips anymore.", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Block", style: "destructive", onPress: () => blockUser.mutate(trip.author_id) },
-    ]);
+    Alert.alert(
+      `Block @${trip.author_handle ?? "this member"}?`,
+      "You won't see their published trips anymore.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Block",
+          style: "destructive",
+          onPress: () => blockUser.mutate(trip.author_id),
+        },
+      ],
+    );
   };
 
   return (
     <View style={styles.templateCard}>
       <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
         <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs }}>
-            <Text style={type.heading} numberOfLines={1}>{trip.title}</Text>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: spacing.xs,
+            }}
+          >
+            <Text style={type.heading} numberOfLines={1}>
+              {trip.title}
+            </Text>
             {trip.editor_pick && (
               <View style={styles.editorPickPill}>
                 <Text style={styles.editorPickText}>Editor's pick</Text>
@@ -688,34 +655,69 @@ function CommunityTripCard({ trip }: { trip: PublishedTrip }) {
             )}
           </View>
           <Text style={type.caption}>@{trip.author_handle ?? "member"}</Text>
-          <Text style={type.caption}>{trip.days} days · {trip.stops} stops</Text>
+          <Text style={type.caption}>
+            {trip.days} days · {trip.stops} stops
+          </Text>
         </View>
         <Pressable hitSlop={8} onPress={() => setMenuOpen(!menuOpen)}>
-          <Ionicons name="ellipsis-horizontal" size={18} color={colors.textSecondary} />
+          <Ionicons
+            name="ellipsis-horizontal"
+            size={18}
+            color={colors.textSecondary}
+          />
         </Pressable>
       </View>
       {menuOpen && (
         <View style={styles.tripActions}>
           <Pressable style={styles.tripAction} onPress={report}>
-            <Ionicons name="flag-outline" size={15} color={colors.textSecondary} />
+            <Ionicons
+              name="flag-outline"
+              size={15}
+              color={colors.textSecondary}
+            />
             <Text style={styles.tripActionText}>Report</Text>
           </Pressable>
           {trip.author_id !== session?.user.id && (
             <Pressable style={styles.tripAction} onPress={block}>
-              <Ionicons name="person-remove-outline" size={15} color="#B4552D" />
-              <Text style={[styles.tripActionText, { color: "#B4552D" }]}>Block author</Text>
+              <Ionicons
+                name="person-remove-outline"
+                size={15}
+                color="#B4552D"
+              />
+              <Text style={[styles.tripActionText, { color: "#B4552D" }]}>
+                Block author
+              </Text>
             </Pressable>
           )}
         </View>
       )}
-      {trip.summary ? <Text style={[type.caption, { marginTop: spacing.xs }]}>{trip.summary}</Text> : null}
-      <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm }}>
-        <Pressable style={[styles.voteButton, voted && styles.voteButtonActive]} onPress={toggleVote}>
-          <Ionicons name="triangle" size={12} color={voted ? "#FFF" : colors.primary} />
-          <Text style={[styles.voteText, voted && { color: "#FFF" }]}>{trip.votes}</Text>
+      {trip.summary ? (
+        <Text style={[type.caption, { marginTop: spacing.xs }]}>
+          {trip.summary}
+        </Text>
+      ) : null}
+      <View
+        style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm }}
+      >
+        <Pressable
+          style={[styles.voteButton, voted && styles.voteButtonActive]}
+          onPress={toggleVote}
+        >
+          <Ionicons
+            name="triangle"
+            size={12}
+            color={voted ? "#FFF" : colors.primary}
+          />
+          <Text style={[styles.voteText, voted && { color: "#FFF" }]}>
+            {trip.votes}
+          </Text>
         </Pressable>
         <Pressable
-          style={[styles.generate, { flex: 1, height: 42 }, (adopted || adoptTrip.isPending) && { opacity: 0.7 }]}
+          style={[
+            styles.generate,
+            { flex: 1, height: 42 },
+            (adopted || adoptTrip.isPending) && { opacity: 0.7 },
+          ]}
           disabled={adopted || adoptTrip.isPending}
           onPress={adopt}
         >
@@ -728,464 +730,102 @@ function CommunityTripCard({ trip }: { trip: PublishedTrip }) {
   );
 }
 
-/** A saved trip: viewable, editable, and shareable with friends by code or by picking one. */
-function TripCard({ plan }: { plan: TripPlan }) {
-  const { session } = useAuth();
-  const deleteTrip = useDeleteTrip();
-  const publishTrip = usePublishTrip();
-  const unpublishTrip = useUnpublishTrip();
-  const inviteFriendToTrip = useInviteFriendToTrip();
-  const { data: publishedTrips } = usePublishedTrips();
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [friendPickerOpen, setFriendPickerOpen] = useState(false);
-  const [invitingFriendId, setInvitingFriendId] = useState<string | null>(null);
-  const [invitedFriendIds, setInvitedFriendIds] = useState<Set<string>>(new Set());
-  const isOwner = plan.user_id === session?.user.id;
-  const title = plan.title ?? plan.request.region;
-  const isPublished = (publishedTrips ?? []).some((t) => t.id === plan.id);
-
-  // The conversation can replace this trip's itinerary in place, ahead of
-  // the ["trips"] query refetching. `appliedJson` keeps a server refresh
-  // from clobbering a change made moments ago via this exact card, without
-  // latching forever the way a plain "dirty" boolean would: a refetch that
-  // just confirms our own edit is a no-op, but a genuinely different server
-  // value (a refine from another device or trip member) still gets through
-  // and re-syncs.
-  const [itinerary, setItinerary] = useState(plan.itinerary);
-  const appliedJson = useRef(JSON.stringify(plan.itinerary));
-  useEffect(() => {
-    const incoming = JSON.stringify(plan.itinerary);
-    if (incoming === appliedJson.current) return;
-    appliedJson.current = incoming;
-    setItinerary(plan.itinerary);
-  }, [plan.itinerary]);
-  const applyItinerary = (next: TripItinerary) => {
-    appliedJson.current = JSON.stringify(next);
-    setItinerary(next);
-  };
-
-  const inviteFriend = async (friend: Friend) => {
-    setInvitingFriendId(friend.friend_id);
-    try {
-      await inviteFriendToTrip.mutateAsync({ tripId: plan.id, friendId: friend.friend_id });
-      setInvitedFriendIds((prev) => new Set(prev).add(friend.friend_id));
-    } catch (e) {
-      Alert.alert("Couldn't invite", friendErrorMessage((e as Error).message));
-    } finally {
-      setInvitingFriendId(null);
-    }
-  };
-
-  const publish = async () => {
-    const ok = await ensureCommunityTermsAccepted();
-    if (!ok) return;
-    Alert.prompt(
-      "Publish this trip",
-      "Give it a title",
-      (t) => {
-        const publishTitle = t?.trim() || title;
-        Alert.prompt(
-          "One-line summary",
-          "What makes this trip worth trying?",
-          async (s) => {
-            try {
-              await publishTrip.mutateAsync({ tripId: plan.id, title: publishTitle, summary: s?.trim() ?? "" });
-            } catch (e) {
-              const code = (e as Error).message;
-              if (code === "invalid_title") {
-                Alert.alert("Couldn't publish", "Give the trip a title first.");
-              } else {
-                Alert.alert("Couldn't publish", "Please try again.");
-              }
-            }
-          },
-          "plain-text",
-        );
-      },
-      "plain-text",
-      title,
-    );
-  };
-
-  const invite = () => {
-    Alert.alert(
-      "Invite friends to this trip",
-      `Code: ${plan.invite_code}\n\nAnyone with the code can view and edit this trip.`,
-      [
-        // The code share stays exactly as it was, for people who aren't
-        // friends yet. Picking a friend is an additional door next to it.
-        ...(isOwner ? [{ text: "Invite a friend", onPress: () => setFriendPickerOpen(true) }] : []),
-        {
-          text: "Share code",
-          onPress: () =>
-            Share.share({
-              message: `Help me plan "${title}" in ${skin.vocab.appName}: open the app, go to Trips → Join a trip, and enter code ${plan.invite_code}.`,
-            }).catch(() => {}),
-        },
-        { text: "Done", style: "cancel" as const },
-      ],
-    );
-  };
-
-  return (
-    <View style={styles.templateCard}>
-      <Pressable style={{ flexDirection: "row", alignItems: "center" }} onPress={() => setOpen(!open)}>
-        <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs }}>
-            <Text style={type.heading} numberOfLines={1}>{title}</Text>
-            {!isOwner && (
-              <View style={styles.sharedBadge}>
-                <Text style={styles.sharedBadgeText}>Shared</Text>
-              </View>
-            )}
-          </View>
-          <Text style={type.caption}>
-            {plan.start_date ? `${dayDate(plan.start_date, 1)} · ` : ""}
-            {itinerary.days.length} days · {itinerary.days.reduce((n, d) => n + d.places.length, 0)} stops
-          </Text>
-        </View>
-        <Ionicons name={open ? "chevron-up" : "chevron-down"} size={18} color={colors.textSecondary} />
-      </Pressable>
-      {open && !editing && (
-        <>
-          <View style={styles.tripActions}>
-            <Pressable style={styles.tripAction} onPress={() => setEditing(true)}>
-              <Ionicons name="create-outline" size={16} color={colors.primary} />
-              <Text style={styles.tripActionText}>Edit</Text>
-            </Pressable>
-            <Pressable style={styles.tripAction} onPress={invite}>
-              <Ionicons name="person-add-outline" size={16} color={colors.primary} />
-              <Text style={styles.tripActionText}>Invite</Text>
-            </Pressable>
-            {isOwner && (
-              <Pressable
-                style={styles.tripAction}
-                disabled={publishTrip.isPending || unpublishTrip.isPending}
-                onPress={() => (isPublished ? unpublishTrip.mutate(plan.id) : publish())}
-              >
-                <Ionicons
-                  name={isPublished ? "cloud-offline-outline" : "cloud-upload-outline"}
-                  size={16}
-                  color={colors.primary}
-                />
-                <Text style={styles.tripActionText}>{isPublished ? "Unpublish" : "Publish"}</Text>
-              </Pressable>
-            )}
-            {isOwner && (
-              <Pressable
-                style={styles.tripAction}
-                onPress={() =>
-                  Alert.alert("Delete trip?", `"${title}" will be removed for everyone on it.`, [
-                    { text: "Cancel", style: "cancel" },
-                    { text: "Delete", style: "destructive", onPress: () => deleteTrip.mutate(plan.id) },
-                  ])
-                }
-              >
-                <Ionicons name="trash-outline" size={16} color="#B4552D" />
-                <Text style={[styles.tripActionText, { color: "#B4552D" }]}>Delete</Text>
-              </Pressable>
-            )}
-          </View>
-          <Itinerary itinerary={itinerary} title={title} startDate={plan.start_date} />
-          {isOwner && (
-            <TripConversation
-              tripId={plan.id}
-              itinerary={itinerary}
-              // Straight off the trip row's generated column — no second
-              // fetch, no gating on the card being open. Undo now appears
-              // correctly for turns spent in a previous session. Falls back
-              // to 0 (Undo hidden) only if the column is ever genuinely
-              // absent, never a stand-in for "we don't know" — a load
-              // failure hides the whole card, not just this number, same
-              // fail-soft posture as the rest of the app.
-              initialRevisionCount={plan.revision_count ?? 0}
-              onApply={applyItinerary}
-            />
-          )}
-        </>
-      )}
-      {open && editing && <TripEditor plan={plan} onDone={() => setEditing(false)} />}
-      {isOwner && (
-        <FriendPickerSheet
-          visible={friendPickerOpen}
-          onClose={() => setFriendPickerOpen(false)}
-          onPick={inviteFriend}
-          busyId={invitingFriendId}
-          doneIds={invitedFriendIds}
-          title="Invite a friend to this trip"
-        />
-      )}
-    </View>
-  );
-}
-
-/** In-place itinerary editor: title, start date, stops and days. */
-function TripEditor({ plan, onDone }: { plan: TripPlan; onDone: () => void }) {
-  const updateTrip = useUpdateTrip();
-  const [title, setTitle] = useState(plan.title ?? plan.request.region);
-  const [startDate, setStartDate] = useState<string | null>(plan.start_date);
-  const [dateOpen, setDateOpen] = useState(false);
-  const [days, setDays] = useState<TripItinerary["days"]>(
-    () => JSON.parse(JSON.stringify(plan.itinerary.days)),
-  );
-  const [addingTo, setAddingTo] = useState<number | null>(null);
-  const [stopQuery, setStopQuery] = useState("");
-
-  // Once the user edits anything, stop clobbering their changes with fresh
-  // server data; re-seed only while the editor is still untouched.
-  const dirty = useRef(false);
-  const markDirty = () => {
-    dirty.current = true;
-  };
-  useEffect(() => {
-    if (dirty.current) return;
-    setTitle(plan.title ?? plan.request.region);
-    setStartDate(plan.start_date);
-    setDays(JSON.parse(JSON.stringify(plan.itinerary.days)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan.itinerary, plan.title, plan.start_date]);
-
-  const renumber = (list: TripItinerary["days"]) =>
-    list.map((d, i) => ({ ...d, day: i + 1 }));
-
-  const removeStop = (dayIdx: number, placeId: string) => {
-    markDirty();
-    setDays((prev) =>
-      prev.map((d, i) => (i === dayIdx ? { ...d, places: d.places.filter((p) => p.id !== placeId) } : d)),
-    );
-  };
-
-  const addStop = async (dayIdx: number, slug: string) => {
-    try {
-      const place = await fetchPlaceBySlug(slug);
-      markDirty();
-      setDays((prev) =>
-        prev.map((d, i) =>
-          i === dayIdx && !d.places.some((p) => p.id === place.id)
-            ? { ...d, places: [...d.places, place] }
-            : d,
-        ),
-      );
-      setStopQuery("");
-      setAddingTo(null);
-    } catch {
-      Alert.alert("Couldn't add", "Please try again.");
-    }
-  };
-
-  const save = async () => {
-    try {
-      await updateTrip.mutateAsync({
-        tripId: plan.id,
-        patch: {
-          title: title.trim() || null,
-          start_date: startDate,
-          itinerary: { ...plan.itinerary, days: renumber(days) },
-        },
-      });
-      onDone();
-    } catch {
-      Alert.alert("Couldn't save", "Please try again.");
-    }
-  };
-
-  const results = stopQuery.length >= 2 ? searchPins(stopQuery, 5) : [];
-
-  return (
-    <View style={styles.resultCard}>
-      <TextInput
-        style={styles.input}
-        value={title}
-        onChangeText={(v) => {
-          markDirty();
-          setTitle(v);
-        }}
-        placeholder="Trip name"
-        placeholderTextColor={colors.textSecondary}
-      />
-      <Pressable style={styles.dateRow} onPress={() => setDateOpen(!dateOpen)}>
-        <Ionicons name="calendar-outline" size={17} color={colors.primary} />
-        <Text style={[type.body, { flex: 1 }]}>
-          {startDate ? `Starts ${dayDate(startDate, 1)}` : "Set a start date"}
-        </Text>
-        {startDate && (
-          <Pressable
-            hitSlop={8}
-            onPress={() => {
-              markDirty();
-              setStartDate(null);
-            }}
-          >
-            <Ionicons name="close-circle-outline" size={17} color={colors.textSecondary} />
-          </Pressable>
-        )}
-      </Pressable>
-      {dateOpen && (
-        <DateTimePicker
-          value={startDate ? new Date(startDate + "T12:00:00") : new Date()}
-          mode="date"
-          display="inline"
-          onChange={(_e, d) => {
-            if (d) {
-              markDirty();
-              setStartDate(localDateString(d));
-            }
-            setDateOpen(false);
-          }}
-        />
-      )}
-
-      {days.map((d, dayIdx) => (
-        <View key={dayIdx} style={{ marginTop: spacing.md }}>
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <Text style={[type.caption, { fontWeight: "700", color: colors.primary, flex: 1 }]}>
-              DAY {dayIdx + 1}{dayDate(startDate, dayIdx + 1) ? ` · ${dayDate(startDate, dayIdx + 1)}` : ""}
-            </Text>
-            {days.length > 1 && (
-              <Pressable
-                hitSlop={8}
-                onPress={() => {
-                  markDirty();
-                  setDays((prev) => renumber(prev.filter((_x, i) => i !== dayIdx)));
-                }}
-              >
-                <Ionicons name="trash-outline" size={15} color={colors.textSecondary} />
-              </Pressable>
-            )}
-          </View>
-          {d.places.map((p) => (
-            <View key={p.id} style={styles.placeRow}>
-              <Ionicons name="flag" size={14} color={colors.accent} />
-              <View style={{ flex: 1 }}>
-                <Text style={type.body} numberOfLines={1}>{p.name}</Text>
-                <Text style={type.caption}>{[p.city, p.region].filter(Boolean).join(", ")}</Text>
-              </View>
-              <Pressable hitSlop={8} onPress={() => removeStop(dayIdx, p.id)}>
-                <Ionicons name="close-circle-outline" size={18} color={colors.textSecondary} />
-              </Pressable>
-            </View>
-          ))}
-          {addingTo === dayIdx ? (
-            <View>
-              <TextInput
-                style={[styles.input, { marginTop: spacing.xs }]}
-                value={stopQuery}
-                onChangeText={setStopQuery}
-                placeholder={`Search ${skin.vocab.places}…`}
-                placeholderTextColor={colors.textSecondary}
-                autoFocus
-              />
-              {results.map((r) => (
-                <Pressable key={r.slug} style={styles.placeRow} onPress={() => addStop(dayIdx, r.slug)}>
-                  <Ionicons name="add" size={15} color={colors.primary} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={type.body} numberOfLines={1}>{r.name}</Text>
-                    <Text style={type.caption}>{[r.city, r.region].filter(Boolean).join(", ")}</Text>
-                  </View>
-                </Pressable>
-              ))}
-            </View>
-          ) : (
-            <Pressable
-              style={styles.addStop}
-              onPress={() => {
-                setAddingTo(dayIdx);
-                setStopQuery("");
-              }}
-            >
-              <Ionicons name="add" size={15} color={colors.primary} />
-              <Text style={styles.tripActionText}>Add a stop</Text>
-            </Pressable>
-          )}
-        </View>
-      ))}
-
-      <Pressable
-        style={styles.addStop}
-        onPress={() => {
-          markDirty();
-          setDays((prev) => renumber([...prev, { day: prev.length + 1, note: "", places: [] }]));
-        }}
-      >
-        <Ionicons name="add-circle-outline" size={16} color={colors.primary} />
-        <Text style={styles.tripActionText}>Add a day</Text>
-      </Pressable>
-
-      <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.md }}>
-        <Pressable style={[styles.generate, { flex: 1, height: 44 }]} onPress={save} disabled={updateTrip.isPending}>
-          <Text style={styles.generateText}>{updateTrip.isPending ? "Saving…" : "Save trip"}</Text>
-        </Pressable>
-        <Pressable style={styles.cancelButton} onPress={onDone}>
-          <Text style={[styles.tripActionText, { fontSize: 15 }]}>Cancel</Text>
-        </Pressable>
-      </View>
-    </View>
-  );
-}
-
 function TemplateCard({
   template,
+  focusRequest,
   onTune,
 }: {
   template: TripTemplate;
+  focusRequest?: { slug: string };
   onTune: (region: string, days: number) => void;
 }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const { data: places } = useTemplatePlaces(template.placeSlugs);
+  const [open, setOpen] = useState(!!focusRequest);
+  useEffect(() => {
+    if (focusRequest) setOpen(true);
+  }, [focusRequest]);
+  const {
+    data: places,
+    isPending,
+    isError,
+    refetch,
+  } = useTemplatePlaces(template.placeSlugs);
   const createTrip = useCreateTrip();
+  const requireSignIn = useRequireSignIn();
   const [adopted, setAdopted] = useState(false);
+  const copying = useRef(false);
+  const cover = editorialTripCovers[template.slug];
+  const booking = template.booking;
+  const firstPin = tripPins.get(template.placeSlugs[0] ?? "");
+  const complete = places?.length === template.placeSlugs.length;
+  const perDay = Math.max(1, Math.ceil(template.placeSlugs.length / template.days));
 
-  // distribute the template's stops evenly across its day count
   const adopt = async () => {
-    if (!places?.length) return;
-    const perDay = Math.ceil(places.length / template.days);
+    if (copying.current || !complete || !places?.length) return;
+    if (!requireSignIn("Sign in to save this trip as your own.")) return;
+    copying.current = true;
     const days = Array.from({ length: template.days }, (_x, i) => ({
       day: i + 1,
       note: "",
       places: places.slice(i * perDay, (i + 1) * perDay),
-    })).filter((d) => d.places.length > 0);
+    }));
     try {
-      await createTrip.mutateAsync({
+      const id = await createTrip.mutateAsync({
         title: template.title,
         itinerary: { summary: template.description, days },
       });
       setAdopted(true);
+      router.push({ pathname: "/trip/[id]", params: { id } });
     } catch {
       Alert.alert("Couldn't save", "Please try again.");
+    } finally {
+      copying.current = false;
     }
   };
 
   return (
-    <View style={styles.templateCard}>
-      <Pressable style={{ flexDirection: "row", alignItems: "center" }} onPress={() => setOpen(!open)}>
-        <View style={{ flex: 1 }}>
-          <Text style={type.heading}>{template.title}</Text>
-          <Text style={type.caption}>{template.description}</Text>
+    <View style={styles.idea}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${template.title}, ${template.days} days, ${template.placeSlugs.length} rounds`}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+      >
+        {cover ? (
+          <EditorialTripPhoto cover={cover} style={styles.ideaImage} />
+        ) : (
+          <TripPhoto slug={template.placeSlugs[0]!} height={128} cover />
+        )}
+        <View style={styles.ideaTitle}>
+          <View style={styles.rowText}>
+            <Text style={styles.rowTitle}>{template.title}</Text>
+            <Text style={styles.meta}>{template.days} days · {template.placeSlugs.length} rounds</Text>
+          </View>
+          <Ionicons
+            name={open ? "chevron-up" : "chevron-forward"}
+            size={18}
+            color={tripColors.secondary}
+          />
         </View>
-        <Ionicons name={open ? "chevron-up" : "chevron-down"} size={18} color={colors.textSecondary} />
+        {open && <Text style={styles.meta}>{template.description}</Text>}
       </Pressable>
       {open && (
         <>
-          {(places ?? []).map((p) => (
+          <View
+            style={{
+              flexDirection: "row",
+              gap: spacing.sm,
+              marginTop: spacing.sm,
+            }}
+          >
             <Pressable
-              key={p.id}
-              style={styles.placeRow}
-              onPress={() => router.push(`/place/${p.slug}`)}
-            >
-              <Ionicons name="flag" size={14} color={colors.accent} />
-              <View style={{ flex: 1 }}>
-                <Text style={type.body} numberOfLines={1}>{p.name}</Text>
-                <Text style={type.caption}>{[p.city, p.region].filter(Boolean).join(", ")}</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={14} color={colors.textSecondary} />
-            </Pressable>
-          ))}
-          <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm }}>
-            <Pressable
-              style={[styles.generate, { flex: 1, height: 42 }, (adopted || createTrip.isPending) && { opacity: 0.7 }]}
-              disabled={adopted || createTrip.isPending || !places?.length}
+              accessibilityRole="button"
+              style={[
+                styles.generate,
+                { flex: 1, height: 44 },
+                (adopted || createTrip.isPending) && { opacity: 0.7 },
+              ]}
+              disabled={adopted || createTrip.isPending || !complete}
               onPress={adopt}
             >
               <Text style={[styles.generateText, { fontSize: 14 }]}>
@@ -1193,12 +833,74 @@ function TemplateCard({
               </Text>
             </Pressable>
             <Pressable
+              accessibilityRole="button"
               style={styles.cancelButton}
-              onPress={() => onTune(places?.[0]?.region ?? "", template.days)}
+              onPress={() =>
+                onTune(
+                  [firstPin?.city, firstPin?.region].filter(Boolean).join(", "),
+                  template.days,
+                )
+              }
             >
-              <Text style={[styles.tripActionText, { fontSize: 14 }]}>Tune it</Text>
+              <Text style={[styles.tripActionText, { fontSize: 14 }]}>
+                Use destination
+              </Text>
             </Pressable>
           </View>
+          {isPending ? (
+            <Text style={styles.meta}>Loading courses…</Text>
+          ) : isError ? (
+            <Pressable
+              accessibilityRole="button"
+              style={styles.libraryRow}
+              onPress={() => refetch()}
+            >
+              <Text style={styles.meta}>Couldn’t load courses. Try again.</Text>
+            </Pressable>
+          ) : (
+            !complete && (
+              <Text style={styles.meta}>
+                Some courses couldn’t be loaded. The full itinerary is required to copy this trip.
+              </Text>
+            )
+          )}
+          {booking && (
+            <Pressable
+              accessibilityRole="link"
+              style={styles.bookingSource}
+              onPress={() => Linking.openURL(booking.url).catch(() => {})}
+            >
+              <Text style={styles.tripActionText}>{booking.label}</Text>
+              <Ionicons name="open-outline" size={14} color={tripColors.accent} />
+            </Pressable>
+          )}
+          {template.placeSlugs.map((slug, index) => {
+            const p = places?.find((place) => place.slug === slug) ?? tripPins.get(slug);
+            if (!p) return null;
+            return (
+              <Pressable
+                key={slug}
+                accessibilityRole="button"
+                style={styles.placeRow}
+                onPress={() => router.push(`/place/${slug}`)}
+              >
+                <CourseThumbnail slug={slug} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[type.body, { fontWeight: "600" }]}>
+                    {p.name}
+                  </Text>
+                  <Text style={type.caption}>
+                    {`Day ${Math.floor(index / perDay) + 1} · ${[p.city, p.region].filter(Boolean).join(", ")}`}
+                  </Text>
+                </View>
+                <Ionicons
+                  name="chevron-forward"
+                  size={14}
+                  color={colors.textSecondary}
+                />
+              </Pressable>
+            );
+          })}
         </>
       )}
     </View>
@@ -1206,59 +908,94 @@ function TemplateCard({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  input: {
-    borderWidth: 1,
-    borderColor: "#DADAD6",
-    borderRadius: 3,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
-    backgroundColor: colors.surface,
-    color: colors.textPrimary,
-    fontSize: 15,
+  page: { flex: 1, backgroundColor: editorCharcoal },
+  container: { flex: 1, backgroundColor: tripColors.background },
+  content: { paddingHorizontal: spacing.page, gap: spacing.md },
+  hero: { marginHorizontal: -spacing.page },
+  heroPhoto: { width: "100%", height: "100%" },
+  featuredTrip: { marginTop: "auto", paddingHorizontal: spacing.page, paddingTop: 22, paddingBottom: 19, gap: 3 },
+  featuredTitle: { ...type.editorialTitle, color: "#FFFFFF" },
+  featuredMeta: { color: "#F0F2F1", fontSize: 15, fontWeight: "500" },
+  pressed: { transform: [{ scale: 0.98 }] },
+  more: {
+    width: 44,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
   },
+  section: { gap: spacing.xs },
+  ideasAfterHero: { marginTop: spacing.lg },
+  ideasTitle: { fontSize: 23 },
+  sectionTitle: {
+    color: tripColors.text,
+    fontWeight: "700",
+    fontSize: 21,
+    letterSpacing: -0.45,
+  },
+  savedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: tripColors.divider,
+  },
+  thumbnail: {
+    width: 108,
+    height: 60,
+    borderRadius: 10,
+    backgroundColor: "#E8EAED",
+    justifyContent: "center",
+    alignItems: "center",
+    overflow: "hidden",
+  },
+  rowText: { flex: 1 },
+  rowTitle: { color: tripColors.text, fontSize: 17, fontWeight: "600" },
+  meta: { color: tripColors.secondary, fontSize: 14, marginTop: 3 },
+  libraryRow: {
+    minHeight: 48,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: tripColors.divider,
+  },
+  primary: {
+    minHeight: 50,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    borderRadius: 15,
+    marginHorizontal: spacing.page,
+    marginTop: spacing.md,
+    padding: spacing.sm,
+  },
+  idea: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: tripColors.divider,
+    paddingBottom: spacing.xs,
+  },
+  ideaTitle: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  ideaImage: { width: "100%", height: 128, borderRadius: radii.card },
+  bookingSource: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: spacing.xs, minHeight: 44 },
   generate: {
     height: 50,
-    borderRadius: 4,
+    borderRadius: radii.card,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.primary,
   },
   generateText: { color: "#FFF", fontSize: 16, fontWeight: "700" },
-  resultCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 4,
-    padding: spacing.md,
-    marginTop: spacing.md,
-  },
-  declineHeader: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
-  declineCta: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    height: 46,
-    borderRadius: 4,
-    backgroundColor: colors.primary,
-    marginTop: spacing.sm,
-  },
-  declineCtaText: { color: "#FFF", fontSize: 14, fontWeight: "700" },
-  saveAll: {
-    flexDirection: "row",
-    gap: spacing.xs,
-    height: 42,
-    borderRadius: 3,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.accentFill,
-    marginTop: spacing.md,
-  },
-  saveAllText: { color: "#FFF", fontSize: 14, fontWeight: "700" },
   templateCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 4,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: tripColors.divider,
+    paddingVertical: spacing.md,
   },
   placeRow: {
     flexDirection: "row",
@@ -1268,32 +1005,18 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: "#E7E7E3",
   },
-  joinButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    borderWidth: 1.5,
-    borderColor: colors.primary,
-    borderRadius: 4,
-    paddingHorizontal: spacing.sm,
-    height: 32,
-    backgroundColor: colors.surface,
-  },
-  joinButtonText: { fontSize: 13, fontWeight: "700", color: colors.primary },
-  sharedBadge: {
-    backgroundColor: colors.accentFill,
-    borderRadius: 2,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  sharedBadgeText: { fontSize: 10, fontWeight: "800", color: "#FFF", letterSpacing: 0.5 },
   editorPickPill: {
     backgroundColor: colors.accentFill,
     borderRadius: radii.chip,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
-  editorPickText: { fontSize: 10, fontWeight: "800", color: "#FFF", letterSpacing: 0.5 },
+  editorPickText: {
+    fontSize: 10,
+    fontWeight: "800",
+    color: colors.primary,
+    letterSpacing: 0.5,
+  },
   voteButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -1317,22 +1040,9 @@ const styles = StyleSheet.create({
   },
   tripAction: { flexDirection: "row", alignItems: "center", gap: 4 },
   tripActionText: { fontSize: 13, fontWeight: "700", color: colors.primary },
-  dateRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    paddingVertical: spacing.sm,
-    marginTop: spacing.xs,
-  },
-  addStop: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingVertical: spacing.sm,
-  },
   cancelButton: {
     paddingHorizontal: spacing.md,
-    borderRadius: 4,
+    borderRadius: radii.card,
     borderWidth: 1.5,
     borderColor: colors.primary,
     alignItems: "center",
