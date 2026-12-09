@@ -41,7 +41,7 @@ const ideaCourseSlugs = [
 export default function PlanTrip() {
   const headerHeight = useHeaderHeight();
   const router = useRouter();
-  const params = useLocalSearchParams<{ region?: string; days?: string }>();
+  const params = useLocalSearchParams<{ region?: string; days?: string; focusSearch?: string }>();
   const requireSignIn = useRequireSignIn();
   const planTrip = usePlanTrip();
   const create = useCreateTrip();
@@ -318,6 +318,7 @@ export default function PlanTrip() {
               <TextInput
                 ref={searchRef}
                 style={styles.search}
+                autoFocus={params.focusSearch === "1"}
                 placeholder="Search a destination or course"
                 placeholderTextColor={tripColors.secondary}
                 accessibilityLabel="Search a destination or course"

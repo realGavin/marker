@@ -51,7 +51,7 @@ import { tripPins } from "../../ui/TripMap";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { EditorialGlass, EditorialHeader, EditorialHero, EditorialStatusBar, editorCharcoal, useEditorialScrollChrome, useTabContentPadding } from "../../ui/EditorialChrome";
 
-import { TripShortlistSheet } from "../../ui/TripShortlistSheet";
+import { TripPlanningSheet } from "../../ui/TripPlanningSheet";
 import { VisitTimeRow } from "../../ui/VisitTimeRow";
 
 const POST_VISIT_PROMPTED_KEY = "marker.postVisitPrompted";
@@ -112,7 +112,7 @@ export default function TripsScreen() {
   const positions = useRef<Record<string, number>>({});
   const [focusTemplate, setFocusTemplate] = useState<{ slug: string }>();
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [shortlistOpen, setShortlistOpen] = useState(false);
+  const [planningOpen, setPlanningOpen] = useState(false);
   const scrollToIdea = (key: string) => {
     const y = positions.current[key];
     if (!ideaLayoutReady || y === undefined || !scrollRef.current) return;
@@ -358,6 +358,7 @@ export default function TripsScreen() {
   };
   const nextTrip = upcomingTrips[0];
   const featured = nextTrip ? tripSummary(nextTrip) : undefined;
+  const showIdeasAfterHero = session && !isPending && !isError && !savedPlans?.length && !upcoming.length;
   const showOptions = () => showTripMenu("Trips", [
     { label: "Join a trip", action: joinTripByCode },
     { label: "Join a tee-time reminder", action: joinReminder },
@@ -377,7 +378,7 @@ export default function TripsScreen() {
           onLayout={onHeroLayout}
           media={<PhotoImage source={editorialArtwork.memories} style={styles.heroPhoto} contentFit="cover"
             contentPosition={{ top: "34%" }} accessible={false} />}
-          style={[styles.hero, { minHeight: top + (featured ? 305 : 184) }]}
+          style={[styles.hero, { minHeight: top + (featured ? 305 : 210) }]}
         >
           <EditorialHeader title="Trips" actions={
             <Pressable accessibilityRole="button" accessibilityLabel="Trip options" style={styles.more} onPress={showOptions}>
@@ -388,7 +389,7 @@ export default function TripsScreen() {
             accessibilityRole="button"
             accessibilityLabel="Plan a trip"
             style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
-            onPress={() => router.push("/plan-trip")}
+            onPress={() => setPlanningOpen(true)}
           >
             <EditorialGlass radius={15} />
             <Ionicons name="add" size={22} color="#FFF" />
@@ -403,15 +404,6 @@ export default function TripsScreen() {
             </Pressable>
           )}
         </EditorialHero>
-
-        <Pressable accessibilityRole="button" accessibilityLabel="Start from a shortlist" style={styles.shortlistEntry}
-          onPress={() => {
-            if (requireSignIn("Sign in to start a trip from your saved courses.")) setShortlistOpen(true);
-          }}>
-          <Ionicons name="bookmark-outline" size={20} color={tripColors.text} />
-          <Text style={styles.shortlistText}>Start from a shortlist</Text>
-          <Ionicons name="arrow-forward" size={20} color={tripColors.text} />
-        </Pressable>
 
         {!!upcoming.length && (
           <View style={styles.section}>
@@ -472,10 +464,6 @@ export default function TripsScreen() {
           </Pressable>
         ) : isPending ? (
           <Text style={styles.meta}>Loading trips…</Text>
-        ) : !savedPlans?.length ? (
-          <Text style={styles.meta}>
-            Your trips will appear here when you create or join one.
-          </Text>
         ) : null}
         {upcomingTrips.length > 1 && (
           <View style={styles.section}>
@@ -514,10 +502,10 @@ export default function TripsScreen() {
         )}
 
         <View
-          style={styles.section}
+          style={[styles.section, showIdeasAfterHero && styles.ideasAfterHero]}
           onLayout={(event) => placeIdea("ideas", event.nativeEvent.layout.y)}
         >
-          <Text accessibilityRole="header" style={styles.sectionTitle}>
+          <Text accessibilityRole="header" style={[styles.sectionTitle, styles.ideasTitle]}>
             Trip ideas
           </Text>
         </View>
@@ -543,19 +531,7 @@ export default function TripsScreen() {
         <PhotoCredits credits={[]} imageNotes={tripCoverImageNotes} />
         <CommunityTripsSection />
       </ScrollView>
-      {session && shortlistOpen && (
-        <TripShortlistSheet
-          onClose={() => setShortlistOpen(false)}
-          onOpenShortlists={() => {
-            setShortlistOpen(false);
-            router.push("/collection/lists");
-          }}
-          onDraftCreated={(id) => {
-            setShortlistOpen(false);
-            router.push({ pathname: "/trip/[id]", params: { id } });
-          }}
-        />
-      )}
+      <TripPlanningSheet visible={planningOpen} onClose={() => setPlanningOpen(false)} />
       <EditorialStatusBar onCanvas={onCanvas} />
       {postVisitTarget && (
         <PostVisitSheet
@@ -932,8 +908,6 @@ function TemplateCard({
 }
 
 const styles = StyleSheet.create({
-  shortlistEntry: { minHeight: 52, paddingVertical: 8, marginHorizontal: spacing.page, marginTop: 8, flexDirection: "row", alignItems: "center", gap: 10 },
-  shortlistText: { flex: 1, fontSize: 16, fontWeight: "600", color: tripColors.text },
   page: { flex: 1, backgroundColor: editorCharcoal },
   container: { flex: 1, backgroundColor: tripColors.background },
   content: { paddingHorizontal: spacing.page, gap: spacing.md },
@@ -950,6 +924,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   section: { gap: spacing.xs },
+  ideasAfterHero: { marginTop: spacing.lg },
+  ideasTitle: { fontSize: 23 },
   sectionTitle: {
     color: tripColors.text,
     fontWeight: "700",
@@ -992,6 +968,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     borderRadius: 15,
     marginHorizontal: spacing.page,
+    marginTop: spacing.md,
     padding: spacing.sm,
   },
   idea: {
