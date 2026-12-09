@@ -1,5 +1,5 @@
 import { useHeaderHeight } from "expo-router/react-navigation";
-import React, { useMemo, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -20,35 +20,34 @@ import {
   type TripBrief,
   type PlanTripDecline,
 } from "../lib/data";
-import type { Pin } from "../lib/pins";
-import {
-  searchTripStarts,
-  tripCourseAccessLabel,
-  tripDestinationLabel,
-  tripDestinationValue,
-} from "../lib/trip-search";
-import { skin } from "../skin";
+import { pins, type Pin } from "../lib/pins";
+import { isTripCourseEligible, maxTripStartCourses, toggleTripStartCourse } from "../lib/trip-search";
 import { nextMonthStart } from "../lib/dates";
-import { TripPhoto } from "../ui/TripPhoto";
+import { TripStartResults } from "../ui/TripStartResults";
 import { TripPlannerForm } from "../ui/TripPlannerForm";
 import { TripRecommendations } from "../ui/TripRecommendations";
 import { spacing, tripColors } from "../ui/theme";
 
-const ideaCourseSlugs = [
-  ...new Set(skin.tripTemplates.flatMap((idea) => idea.placeSlugs)),
-];
-
 export default function PlanTrip() {
   const headerHeight = useHeaderHeight();
   const router = useRouter();
-  const params = useLocalSearchParams<{ region?: string; days?: string; focusSearch?: string }>();
+  const params = useLocalSearchParams<{ region?: string; days?: string; courses?: string; fromSheet?: string }>();
+  const fromSheet = params.fromSheet === "1";
   const requireSignIn = useRequireSignIn();
   const planTrip = usePlanTrip();
   const create = useCreateTrip();
   const [essentials, setEssentials] = useState(false);
   const [recommendedRegion, setRecommendedRegion] = useState(params.region ?? "");
   const [recommendedDraft, setRecommendedDraft] = useState<string>();
-  const [chosen, setChosen] = useState<Pin[]>([]);
+  const [chosen, setChosen] = useState<Pin[]>(() => {
+    const slugs = typeof params.courses === "string"
+      ? [...new Set(params.courses.split(","))].slice(0, maxTripStartCourses)
+      : [];
+    return slugs.flatMap((slug) => {
+      const course = pins.find((pin) => pin.slug === slug);
+      return course && isTripCourseEligible(course) ? [course] : [];
+    });
+  });
   const [query, setQuery] = useState("");
   const [region, setRegion] = useState(params.region ?? "");
   const [duration, setDuration] = useState(
@@ -67,10 +66,6 @@ export default function PlanTrip() {
   } | null>(null);
   const busy = planTrip.isPending || savingDraft;
   const term = query.trim();
-  const { destinations, courseHeading, courses } = useMemo(
-    () => searchTripStarts(term, ideaCourseSlugs),
-    [term],
-  );
   const generate = async (brief: TripBrief) => {
     if (!requireSignIn("Sign in to plan a golf trip.")) return;
     setErrorText(null);
@@ -185,21 +180,15 @@ export default function PlanTrip() {
     setErrorText(null);
     setDecline(null);
     setEssentials(false);
+    if (fromSheet) setRecommendedRegion(region);
   };
   const openCourse = (course: Pin) => {
     Keyboard.dismiss();
     router.push({ pathname: "/place/[slug]", params: { slug: course.slug } });
   };
   const chooseCourse = (course: Pin) => {
-    setChosen((current) =>
-      current.some((pin) => pin.slug === course.slug)
-        ? current.filter((pin) => pin.slug !== course.slug)
-        : current.length < 28
-          ? [...current, course]
-          : current,
-    );
+    setChosen((current) => toggleTripStartCourse(current, course));
   };
-  const selectedNames = new Set(chosen.map((pin) => pin.slug));
   const openRecommendedDraft = (id: string) => router.replace({ pathname: "/trip/[id]", params: { id } });
   if (recommendedRegion) {
     return (
@@ -212,9 +201,10 @@ export default function PlanTrip() {
           onOpenTrip={openRecommendedDraft}
           onDraftCreated={setRecommendedDraft}
           onPlanDates={showEssentials}
-          backTitle={recommendedDraft ? "Trip draft" : "Plan a trip"}
+          backTitle={recommendedDraft ? "Trip draft" : fromSheet ? "Trips" : "Plan a trip"}
           onBack={() => {
             if (recommendedDraft) openRecommendedDraft(recommendedDraft);
+            else if (fromSheet) router.back();
             else setRecommendedRegion("");
           }}
         />
@@ -318,7 +308,6 @@ export default function PlanTrip() {
               <TextInput
                 ref={searchRef}
                 style={styles.search}
-                autoFocus={params.focusSearch === "1"}
                 placeholder="Search a destination or course"
                 placeholderTextColor={tripColors.secondary}
                 accessibilityLabel="Search a destination or course"
@@ -349,172 +338,26 @@ export default function PlanTrip() {
               )}
             </View>
 
-            {!!chosen.length && (
-              <View style={styles.results}>
-                <Text accessibilityRole="header" style={styles.groupTitle}>
-                  Must-play courses
+            <TripStartResults
+              query={query}
+              chosen={chosen}
+              busy={busy}
+              onChooseDestination={showRecommendations}
+              onViewCourse={openCourse}
+              onToggleCourse={chooseCourse}
+            />
+            {term.length < 2 && !chosen.length && (
+              <View style={styles.welcome}>
+                <Ionicons
+                  name="flag-outline"
+                  size={36}
+                  color={tripColors.accent}
+                />
+                <Text style={styles.welcomeTitle}>Where to next?</Text>
+                <Text style={[styles.metadata, styles.welcomeCopy]}>
+                  Start with a destination or a course you want to play.
                 </Text>
-                {chosen.map((course) => (
-                  <View key={course.slug} style={styles.row}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`View ${course.name}`}
-                      style={styles.courseLink}
-                      disabled={busy}
-                      onPress={() => openCourse(course)}
-                    >
-                      <Text style={styles.rowTitle}>{course.name}</Text>
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove ${course.name} from must-play courses`}
-                      disabled={busy}
-                      onPress={() => chooseCourse(course)}
-                      style={styles.icon}
-                    >
-                      <Ionicons name="close" size={19} color={tripColors.secondary} />
-                    </Pressable>
-                  </View>
-                ))}
-                <Pressable
-                  accessibilityRole="button"
-                  style={styles.primary}
-                  onPress={() =>
-                    showRecommendations(
-                      [chosen[0]!.city, chosen[0]!.region]
-                        .filter(Boolean)
-                        .join(", "),
-                    )
-                  }
-                >
-                  <Text style={styles.primaryText}>Continue</Text>
-                </Pressable>
               </View>
-            )}
-
-            {term.length >= 2 ? (
-              <>
-                {!!destinations.length && (
-                  <View style={styles.results}>
-                    <Text accessibilityRole="header" style={styles.groupTitle}>
-                      Destinations
-                    </Text>
-                    {destinations.map((item) => {
-                      const label = tripDestinationLabel(item);
-                      return (
-                        <Pressable
-                          key={label}
-                          style={styles.row}
-                          accessibilityRole="button"
-                          accessibilityLabel={label}
-                          disabled={busy}
-                          onPress={() =>
-                            showRecommendations(tripDestinationValue(item))
-                          }
-                        >
-                          <Ionicons
-                            name="location-outline"
-                            size={21}
-                            color={tripColors.accent}
-                          />
-                          <Text style={styles.rowTitle}>{label}</Text>
-                          <Ionicons
-                            name="chevron-forward"
-                            size={16}
-                            color={tripColors.secondary}
-                          />
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                )}
-                {!!courses.length && (
-                  <View style={styles.results}>
-                    <Text accessibilityRole="header" style={styles.groupTitle}>
-                      {courseHeading}
-                    </Text>
-                    {courses.map((course) => {
-                      const selected = selectedNames.has(course.slug);
-                      const access = tripCourseAccessLabel(course);
-                      return (
-                        <View key={course.slug} style={styles.row}>
-                          <Pressable
-                            style={styles.courseLink}
-                            accessibilityRole="button"
-                            accessibilityLabel={[
-                              `View ${course.name}`, course.city, course.region, access,
-                            ].filter(Boolean).join(", ")}
-                            disabled={busy}
-                            onPress={() => openCourse(course)}
-                          >
-                            <View style={styles.thumbnail}>
-                              <TripPhoto slug={course.slug} height={44} placeholder />
-                            </View>
-                            <View style={styles.rowText}>
-                              <Text style={styles.courseTitle}>{course.name}</Text>
-                              <Text style={styles.metadata}>
-                                {[course.city, course.region].filter(Boolean).join(", ")}
-                              </Text>
-                              {access && <Text style={styles.metadata}>{access}</Text>}
-                            </View>
-                          </Pressable>
-                          <Pressable
-                            style={styles.icon}
-                            accessibilityRole="button"
-                            accessibilityLabel={selected
-                              ? `Remove ${course.name} from must-play courses`
-                              : `Add ${course.name} to must-play courses`}
-                            accessibilityState={{ selected }}
-                            disabled={busy || (!selected && chosen.length >= 28)}
-                            onPress={() => chooseCourse(course)}
-                          >
-                            <Ionicons
-                              name={selected ? "checkmark" : "add"}
-                              size={20}
-                              color={selected ? tripColors.accent : tripColors.secondary}
-                            />
-                          </Pressable>
-                        </View>
-                      );
-                    })}
-                  </View>
-                )}
-                {!destinations.length && !courses.length && (
-                  <Text style={styles.metadata}>
-                    No matching destinations or courses.
-                  </Text>
-                )}
-                {!destinations.length && !courses.length && (
-                  <Pressable
-                    accessibilityRole="button"
-                    style={styles.row}
-                    onPress={() => showRecommendations(term)}
-                  >
-                    <Text style={styles.rowTitle}>
-                      Use “{term}” as a destination
-                    </Text>
-                    <Ionicons
-                      name="chevron-forward"
-                      size={16}
-                      color={tripColors.secondary}
-                    />
-                  </Pressable>
-                )}
-              </>
-            ) : (
-              !chosen.length && (
-                <View style={styles.welcome}>
-                  <Ionicons
-                    name="flag-outline"
-                    size={36}
-                    color={tripColors.accent}
-                  />
-                  <Text style={styles.welcomeTitle}>Where to next?</Text>
-                  <Text style={[styles.metadata, styles.welcomeCopy]}>
-                    Start with a destination or a course you want to play.
-                  </Text>
-                </View>
-              )
             )}
 
             {!term && !chosen.length && (
@@ -650,7 +493,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: tripColors.divider,
   },
-  rowText: { flex: 1 },
   courseLink: { flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 12 },
   rowTitle: {
     flex: 1,
@@ -658,22 +500,5 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "600",
   },
-  courseTitle: { color: tripColors.text, fontSize: 16, fontWeight: "600" },
-  thumbnail: {
-    width: 74,
-    height: 44,
-    borderRadius: 8,
-    backgroundColor: "#E8EAED",
-    overflow: "hidden",
-  },
-  primary: {
-    minHeight: 48,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 8,
-    backgroundColor: tripColors.text,
-    borderRadius: 12,
-  },
-  primaryText: { color: "#FFF", fontSize: 16, fontWeight: "700" },
   error: { color: "#9C462B", fontSize: 14 },
 });

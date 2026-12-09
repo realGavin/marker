@@ -14,6 +14,15 @@ import {
 
 export { isTripCourseEligible };
 
+export const maxTripStartCourses = 28;
+
+export function toggleTripStartCourse(courses: Pin[], course: Pin): Pin[] {
+  if (courses.some(({ slug }) => slug === course.slug)) {
+    return courses.filter(({ slug }) => slug !== course.slug);
+  }
+  return courses.length < maxTripStartCourses ? [...courses, course] : courses;
+}
+
 type Destination = Extract<SearchResult, { kind: "city" | "region" }>;
 type State = Extract<Destination, { kind: "region" }>;
 

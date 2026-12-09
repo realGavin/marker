@@ -531,7 +531,7 @@ export default function TripsScreen() {
         <PhotoCredits credits={[]} imageNotes={tripCoverImageNotes} />
         <CommunityTripsSection />
       </ScrollView>
-      <TripPlanningSheet visible={planningOpen} onClose={() => setPlanningOpen(false)} />
+      <TripPlanningSheet visible={planningOpen} onVisibilityChange={setPlanningOpen} />
       <EditorialStatusBar onCanvas={onCanvas} />
       {postVisitTarget && (
         <PostVisitSheet
