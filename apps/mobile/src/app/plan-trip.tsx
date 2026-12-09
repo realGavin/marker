@@ -186,6 +186,10 @@ export default function PlanTrip() {
     setDecline(null);
     setEssentials(false);
   };
+  const openCourse = (course: Pin) => {
+    Keyboard.dismiss();
+    router.push({ pathname: "/place/[slug]", params: { slug: course.slug } });
+  };
   const chooseCourse = (course: Pin) => {
     setChosen((current) =>
       current.some((pin) => pin.slug === course.slug)
@@ -350,21 +354,26 @@ export default function PlanTrip() {
                   Must-play courses
                 </Text>
                 {chosen.map((course) => (
-                  <Pressable
-                    key={course.slug}
-                    style={styles.row}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove ${course.name}`}
-                    disabled={busy}
-                    onPress={() => chooseCourse(course)}
-                  >
-                    <Text style={styles.rowTitle}>{course.name}</Text>
-                    <Ionicons
-                      name="close"
-                      size={19}
-                      color={tripColors.secondary}
-                    />
-                  </Pressable>
+                  <View key={course.slug} style={styles.row}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`View ${course.name}`}
+                      style={styles.courseLink}
+                      disabled={busy}
+                      onPress={() => openCourse(course)}
+                    >
+                      <Text style={styles.rowTitle}>{course.name}</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${course.name} from must-play courses`}
+                      disabled={busy}
+                      onPress={() => chooseCourse(course)}
+                      style={styles.icon}
+                    >
+                      <Ionicons name="close" size={19} color={tripColors.secondary} />
+                    </Pressable>
+                  </View>
                 ))}
                 <Pressable
                   accessibilityRole="button"
@@ -427,48 +436,44 @@ export default function PlanTrip() {
                       const selected = selectedNames.has(course.slug);
                       const access = tripCourseAccessLabel(course);
                       return (
-                        <Pressable
-                          key={course.slug}
-                          style={styles.row}
-                          accessibilityRole="button"
-                          accessibilityLabel={[
-                            course.name,
-                            course.city,
-                            course.region,
-                            access,
-                          ]
-                            .filter(Boolean)
-                            .join(", ")}
-                          accessibilityState={{ selected }}
-                          disabled={busy || (!selected && chosen.length >= 28)}
-                          onPress={() => chooseCourse(course)}
-                        >
-                          <View style={styles.thumbnail}>
-                            <TripPhoto
-                              slug={course.slug}
-                              height={44}
-                              placeholder
+                        <View key={course.slug} style={styles.row}>
+                          <Pressable
+                            style={styles.courseLink}
+                            accessibilityRole="button"
+                            accessibilityLabel={[
+                              `View ${course.name}`, course.city, course.region, access,
+                            ].filter(Boolean).join(", ")}
+                            disabled={busy}
+                            onPress={() => openCourse(course)}
+                          >
+                            <View style={styles.thumbnail}>
+                              <TripPhoto slug={course.slug} height={44} placeholder />
+                            </View>
+                            <View style={styles.rowText}>
+                              <Text style={styles.courseTitle}>{course.name}</Text>
+                              <Text style={styles.metadata}>
+                                {[course.city, course.region].filter(Boolean).join(", ")}
+                              </Text>
+                              {access && <Text style={styles.metadata}>{access}</Text>}
+                            </View>
+                          </Pressable>
+                          <Pressable
+                            style={styles.icon}
+                            accessibilityRole="button"
+                            accessibilityLabel={selected
+                              ? `Remove ${course.name} from must-play courses`
+                              : `Add ${course.name} to must-play courses`}
+                            accessibilityState={{ selected }}
+                            disabled={busy || (!selected && chosen.length >= 28)}
+                            onPress={() => chooseCourse(course)}
+                          >
+                            <Ionicons
+                              name={selected ? "checkmark" : "add"}
+                              size={20}
+                              color={selected ? tripColors.accent : tripColors.secondary}
                             />
-                          </View>
-                          <View style={styles.rowText}>
-                            <Text style={styles.courseTitle}>
-                              {course.name}
-                            </Text>
-                            <Text style={styles.metadata}>
-                              {[course.city, course.region]
-                                .filter(Boolean)
-                                .join(", ")}
-                            </Text>
-                            {access && (
-                              <Text style={styles.metadata}>{access}</Text>
-                            )}
-                          </View>
-                          <Ionicons
-                            name={selected ? "checkmark" : "add"}
-                            size={20}
-                            color={tripColors.secondary}
-                          />
-                        </Pressable>
+                          </Pressable>
+                        </View>
                       );
                     })}
                   </View>
@@ -645,6 +650,7 @@ const styles = StyleSheet.create({
     borderBottomColor: tripColors.divider,
   },
   rowText: { flex: 1 },
+  courseLink: { flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 12 },
   rowTitle: {
     flex: 1,
     color: tripColors.text,
